@@ -6,7 +6,7 @@ enum OverlayKind: String, Codable, Equatable {
     case shape
 }
 
-enum OverlayFontStyle: String, CaseIterable, Identifiable, Equatable {
+enum OverlayFontStyle: String, CaseIterable, Identifiable, Codable, Equatable {
     case sans = "Moderne"
     case serif = "Éditorial"
     case mono = "Technique"
@@ -39,7 +39,7 @@ enum OverlayFontStyle: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-enum OverlayShapeType: String, CaseIterable, Identifiable, Equatable {
+enum OverlayShapeType: String, CaseIterable, Identifiable, Codable, Equatable {
     case rectangle
     case roundedRect
     case circle
@@ -72,7 +72,7 @@ enum OverlayShapeType: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-struct OverlayItem: Identifiable, Equatable {
+struct OverlayItem: Identifiable, Codable, Equatable {
     let id: UUID
     var kind: OverlayKind
     var text: String
@@ -84,6 +84,7 @@ struct OverlayItem: Identifiable, Equatable {
     var rotationDegrees: Double
     var colorHex: String
     var opacity: Double
+    var blendMode: OverlayBlendMode
     var fontStyle: OverlayFontStyle
     var hasShadow: Bool
     var isFilled: Bool
@@ -99,6 +100,7 @@ struct OverlayItem: Identifiable, Equatable {
         rotationDegrees: Double = 0.0,
         colorHex: String = "#FFFFFF",
         opacity: Double = 1.0,
+        blendMode: OverlayBlendMode = .normal,
         fontStyle: OverlayFontStyle = .sans,
         hasShadow: Bool = true,
         isFilled: Bool = false
@@ -113,6 +115,7 @@ struct OverlayItem: Identifiable, Equatable {
         self.rotationDegrees = rotationDegrees
         self.colorHex = colorHex
         self.opacity = opacity
+        self.blendMode = blendMode
         self.fontStyle = fontStyle
         self.hasShadow = hasShadow
         self.isFilled = isFilled

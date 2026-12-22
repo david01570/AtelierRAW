@@ -116,6 +116,28 @@ struct ExportSheet: View {
                     }
                     .listRowBackground(Theme.surface)
 
+                    if viewModel.editState.frameSettings.isActive {
+                        HStack {
+                            Text("Cadre / Filigrane")
+                                .foregroundColor(Theme.textSecondary)
+                            Spacer()
+                            Text(viewModel.editState.frameSettings.style.title)
+                                .foregroundColor(Theme.success)
+                        }
+                        .listRowBackground(Theme.surface)
+                    }
+
+                    if let lut = viewModel.activeLUT {
+                        HStack {
+                            Text("LUT 3D active")
+                                .foregroundColor(Theme.textSecondary)
+                            Spacer()
+                            Text("\(lut.name) (\(lut.dimension)³)")
+                                .foregroundColor(Theme.rawAmber)
+                        }
+                        .listRowBackground(Theme.surface)
+                    }
+
                     if let lastExportInfo {
                         Text(lastExportInfo)
                             .font(.system(size: 12))

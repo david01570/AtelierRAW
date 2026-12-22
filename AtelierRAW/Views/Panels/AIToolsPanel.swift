@@ -6,42 +6,49 @@ struct AIToolsPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             // Sub-tab selector
-            HStack(spacing: 6) {
-                ForEach(AIToolTab.allCases) { tab in
-                    let isSelected = viewModel.activeAITab == tab
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            viewModel.activeAITab = tab
-                            viewModel.isEraserBrushActive = (tab == .eraser)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(AIToolTab.allCases) { tab in
+                        let isSelected = viewModel.activeAITab == tab
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                viewModel.activeAITab = tab
+                                viewModel.isRetouchBrushActive = (tab == .retouch)
+                                if tab != .retouch {
+                                    viewModel.isPickingCloneSource = false
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: tab.systemImage)
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(tab.title)
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundColor(isSelected ? .white : Theme.textSecondary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? Theme.aiPurple : Theme.surface)
+                            )
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(tab.title)
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundColor(isSelected ? .white : Theme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? Theme.aiPurple : Theme.surface)
-                        )
                     }
                 }
+                .padding(.horizontal, 14)
             }
-            .padding(.horizontal, 14)
 
             // Active AI section
             Group {
                 switch viewModel.activeAITab {
                 case .enhance:
                     autoEnhanceSection
+                case .localMask:
+                    localMaskSection
                 case .background:
                     backgroundSection
-                case .eraser:
-                    magicEraserSection
+                case .retouch:
+                    retouchSection
                 case .upscale:
                     upscaleSection
                 }
@@ -50,24 +57,23 @@ struct AIToolsPanel: View {
             .padding(.bottom, 6)
         }
         .onDisappear {
-            viewModel.isEraserBrushActive = false
+            viewModel.isRetouchBrushActive = false
+            viewModel.isPickingCloneSource = false
         }
     }
 
     private var autoEnhanceSection: some View {
         VStack(spacing: 10) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Amélioration Auto IA (local)")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Theme.textPrimary)
-                    Text("Équilibre exposition, hautes lumières, ombres, vibrance et micro-netteté tout en laissant les curseurs modifiables.")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Amélioration Auto IA (local)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                Text("Équilibre exposition, hautes lumières, ombres, vibrance et micro-netteté tout en laissant les curseurs modifiables.")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
                 viewModel.runAutoEnhance()
@@ -90,6 +96,119 @@ struct AIToolsPanel: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
+    }
+
+    private var localMaskSection: some View {
+        let targetBinding = Binding<LocalMaskAdjustment>(
+            get: {
+                viewModel.activeLocalMaskTarget == .subject
+                    ? viewModel.editState.subjectMaskAdjustment
+                    : viewModel.editState.backgroundMaskAdjustment
+            },
+            set: { newVal in
+                if viewModel.activeLocalMaskTarget == .subject {
+                    viewModel.editState.subjectMaskAdjustment = newVal
+                } else {
+                    viewModel.editState.backgroundMaskAdjustment = newVal
+                }
+            }
+        )
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(LocalMaskTarget.allCases) { target in
+                    let selected = viewModel.activeLocalMaskTarget == target
+                    Button {
+                        viewModel.activeLocalMaskTarget = target
+                        viewModel.ensureForegroundMaskIfNeeded()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: target.systemImage)
+                                .font(.system(size: 11))
+                            Text(target.title)
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundColor(selected ? .white : Theme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(selected ? Theme.aiPurple : Theme.surface))
+                    }
+                }
+
+                if !viewModel.hasForegroundMask {
+                    Button {
+                        viewModel.ensureForegroundMaskIfNeeded()
+                    } label: {
+                        Text("Détecter")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Theme.accent))
+                    }
+                }
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 8) {
+                    ProSlider(
+                        title: "Exposition (\(viewModel.activeLocalMaskTarget.title))",
+                        value: Binding(get: { targetBinding.wrappedValue.exposure }, set: { targetBinding.wrappedValue.exposure = $0 }),
+                        range: -2...2, unit: " EV", accent: Theme.aiPurple, precision: 2, scaleDisplay: 1,
+                        onEditingBegan: {
+                            viewModel.ensureForegroundMaskIfNeeded()
+                            viewModel.beginInteractiveChange()
+                        },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                    ProSlider(
+                        title: "Contraste",
+                        value: Binding(get: { targetBinding.wrappedValue.contrast }, set: { targetBinding.wrappedValue.contrast = $0 }),
+                        range: -1...1, accent: Theme.aiPurple,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                    ProSlider(
+                        title: "Température",
+                        value: Binding(get: { targetBinding.wrappedValue.temperature }, set: { targetBinding.wrappedValue.temperature = $0 }),
+                        range: -80...80, unit: "K", accent: Theme.rawAmber, scaleDisplay: 1,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                    ProSlider(
+                        title: "Vibrance",
+                        value: Binding(get: { targetBinding.wrappedValue.vibrance }, set: { targetBinding.wrappedValue.vibrance = $0 }),
+                        range: -1...1, accent: Theme.aiPurple,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                    ProSlider(
+                        title: "Saturation",
+                        value: Binding(get: { targetBinding.wrappedValue.saturation }, set: { targetBinding.wrappedValue.saturation = $0 }),
+                        range: -1...1, accent: Theme.aiPurple,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                    ProSlider(
+                        title: "Clarté / Flou doux",
+                        value: Binding(get: { targetBinding.wrappedValue.clarity }, set: { targetBinding.wrappedValue.clarity = $0 }),
+                        range: -1...1, accent: Theme.aiPurple,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                    ProSlider(
+                        title: "Netteté",
+                        value: Binding(get: { targetBinding.wrappedValue.sharpness }, set: { targetBinding.wrappedValue.sharpness = $0 }),
+                        range: 0...1.5, accent: Theme.aiPurple, precision: 2, scaleDisplay: 1,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                }
+            }
+            .frame(maxHeight: 132)
+        }
+        .onChange(of: viewModel.editState.subjectMaskAdjustment) { _, _ in viewModel.scheduleRender() }
+        .onChange(of: viewModel.editState.backgroundMaskAdjustment) { _, _ in viewModel.scheduleRender() }
     }
 
     private var backgroundSection: some View {
@@ -163,57 +282,116 @@ struct AIToolsPanel: View {
         }
     }
 
-    private var magicEraserSection: some View {
-        VStack(spacing: 10) {
+    private var retouchSection: some View {
+        VStack(spacing: 8) {
+            // Mode switch: Magic Eraser vs Clone Stamp
+            HStack(spacing: 8) {
+                ForEach(RetouchSubMode.allCases) { mode in
+                    let isSelected = viewModel.activeRetouchMode == mode
+                    Button {
+                        viewModel.activeRetouchMode = mode
+                        viewModel.isRetouchBrushActive = true
+                        if mode == .cloneStamp && viewModel.cloneSourcePoint == nil {
+                            viewModel.isPickingCloneSource = true
+                            viewModel.showToast("Touche la zone à dupliquer")
+                        } else {
+                            viewModel.isPickingCloneSource = false
+                        }
+                    } label: {
+                        Text(mode.title)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(isSelected ? .white : Theme.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(isSelected ? (mode == .cloneStamp ? Theme.rawAmber : Theme.aiPurple) : Theme.surface))
+                    }
+                }
+            }
+
             ProSlider(
-                title: "Taille du pinceau",
+                title: "Taille du pinceau (loupe ×2,6 active)",
                 value: Binding(
-                    get: { Double(viewModel.eraserBrushSize) },
-                    set: { viewModel.eraserBrushSize = CGFloat($0) }
+                    get: { Double(viewModel.retouchBrushSize) },
+                    set: { viewModel.retouchBrushSize = CGFloat($0) }
                 ),
                 range: 0.015...0.12,
                 defaultValue: 0.045,
                 unit: "%",
-                accent: Theme.aiPurple,
+                accent: viewModel.activeRetouchMode == .cloneStamp ? Theme.rawAmber : Theme.aiPurple,
                 scaleDisplay: 100
             )
 
-            HStack(spacing: 10) {
-                Text("\(viewModel.editState.eraserStrokes.count) zone(s) masquée(s)")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.textSecondary)
+            if viewModel.activeRetouchMode == .cloneStamp {
+                HStack(spacing: 8) {
+                    Button {
+                        viewModel.isPickingCloneSource = true
+                        viewModel.showToast("Touche le point source à copier")
+                    } label: {
+                        Label(viewModel.cloneSourcePoint == nil ? "Choisir source" : "Changer source", systemImage: "scope")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(viewModel.isPickingCloneSource ? Theme.rawAmber : Theme.surfaceElevated))
+                    }
 
-                Spacer()
+                    Spacer()
 
-                Button {
-                    viewModel.undoLastEraserStroke()
-                } label: {
-                    Label("Annuler", systemImage: "arrow.uturn.backward")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Theme.surface))
-                        .foregroundColor(viewModel.editState.eraserStrokes.isEmpty ? Theme.textMuted : Theme.textPrimary)
+                    Button {
+                        viewModel.undoLastCloneStroke()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(7)
+                            .background(Circle().fill(Theme.surface))
+                            .foregroundColor(viewModel.editState.cloneStrokes.isEmpty ? Theme.textMuted : Theme.textPrimary)
+                    }
+                    .disabled(viewModel.editState.cloneStrokes.isEmpty)
+
+                    Button {
+                        viewModel.clearCloneStrokes()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12, weight: .semibold))
+                            .padding(7)
+                            .background(Circle().fill(Theme.surface))
+                            .foregroundColor(viewModel.editState.cloneStrokes.isEmpty ? Theme.textMuted : Theme.danger)
+                    }
+                    .disabled(viewModel.editState.cloneStrokes.isEmpty)
                 }
-                .disabled(viewModel.editState.eraserStrokes.isEmpty)
+            } else {
+                HStack(spacing: 10) {
+                    Text("\(viewModel.editState.eraserStrokes.count) zone(s) gommée(s)")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textSecondary)
 
-                Button {
-                    viewModel.clearEraserStrokes()
-                } label: {
-                    Label("Effacer", systemImage: "trash")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(Capsule().fill(Theme.surface))
-                        .foregroundColor(viewModel.editState.eraserStrokes.isEmpty ? Theme.textMuted : Theme.danger)
+                    Spacer()
+
+                    Button {
+                        viewModel.undoLastEraserStroke()
+                    } label: {
+                        Label("Annuler", systemImage: "arrow.uturn.backward")
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Theme.surface))
+                            .foregroundColor(viewModel.editState.eraserStrokes.isEmpty ? Theme.textMuted : Theme.textPrimary)
+                    }
+                    .disabled(viewModel.editState.eraserStrokes.isEmpty)
+
+                    Button {
+                        viewModel.clearEraserStrokes()
+                    } label: {
+                        Label("Effacer", systemImage: "trash")
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(Theme.surface))
+                            .foregroundColor(viewModel.editState.eraserStrokes.isEmpty ? Theme.textMuted : Theme.danger)
+                    }
+                    .disabled(viewModel.editState.eraserStrokes.isEmpty)
                 }
-                .disabled(viewModel.editState.eraserStrokes.isEmpty)
             }
-
-            Text("Peins directement sur l'objet à supprimer. Le remplissage multi-échelles est recalculé localement.")
-                .font(.system(size: 10))
-                .foregroundColor(Theme.textMuted)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

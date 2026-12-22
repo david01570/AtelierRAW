@@ -3,20 +3,33 @@ import PhotosUI
 
 struct ContentView: View {
     @StateObject private var viewModel = PhotoEditorViewModel()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var selectedAspect: CropAspectPreset = .free
+
+    private var isPadLayout: Bool {
+        horizontalSizeClass == .regular
+    }
 
     var body: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
 
             if viewModel.hasImage {
-                editorWorkspace
+                if isPadLayout {
+                    iPadWorkspace
+                } else {
+                    iPhoneWorkspace
+                }
             } else {
                 WelcomeEmptyView(
                     selectedPhotoItem: $selectedPhotoItem,
+                    recentProjects: viewModel.recentProjects,
                     onOpenFiles: { viewModel.showDocumentPicker = true },
-                    onOpenDemo: { viewModel.loadSampleImage() }
+                    onOpenDemo: { viewModel.loadSampleImage() },
+                    onReopenProject: { entry in viewModel.reopenProject(entry) },
+                    onDeleteProject: { id in viewModel.deleteProject(id) }
                 )
             }
 
@@ -55,7 +68,7 @@ struct ContentView: View {
                         .padding(.vertical, 8)
                         .background(
                             Capsule()
-                                .fill(Color.black.opacity(0.82))
+                                .fill(Color.black.opacity(0.84))
                                 .overlay(Capsule().stroke(Color.white.opacity(0.15), lineWidth: 0.6))
                         )
                         .padding(.top, 58)
@@ -83,6 +96,18 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
         }
+        .sheet(isPresented: $viewModel.showLUTPicker) {
+            LUTDocumentPicker(
+                onPick: { url in
+                    viewModel.showLUTPicker = false
+                    viewModel.importCubeLUT(from: url)
+                },
+                onCancel: {
+                    viewModel.showLUTPicker = false
+                }
+            )
+            .ignoresSafeArea()
+        }
         .sheet(isPresented: $viewModel.showExportSheet) {
             ExportSheet(viewModel: viewModel)
         }
@@ -104,6 +129,15 @@ struct ContentView: View {
         } message: {
             Text("Le texte pourra être déplacé, pivoté et stylisé sur la photo.")
         }
+        .alert("Sauvegarder le preset", isPresented: $viewModel.showSavePresetAlert) {
+            TextField("Nom du preset…", text: $viewModel.presetNameDraft)
+            Button("Annuler", role: .cancel) {}
+            Button("Enregistrer") {
+                viewModel.saveCurrentAsCustomPreset()
+            }
+        } message: {
+            Text("Enregistre les réglages couleur, courbes, HSL, Color Grading et effets.")
+        }
         .alert("AtelierRAW", isPresented: $viewModel.isShowingError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -111,9 +145,9 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Lightroom/Photoshop Workspace
+    // MARK: - iPhone Vertical Workspace
 
-    private var editorWorkspace: some View {
+    private var iPhoneWorkspace: some View {
         VStack(spacing: 0) {
             topToolbar
                 .background(Theme.panel)
@@ -126,22 +160,57 @@ struct ContentView: View {
 
             Divider().background(Theme.divider)
 
-            // Active expandable inspector panel
             activePanelView
                 .padding(.top, 10)
                 .background(Theme.panel)
 
             Divider().background(Theme.divider)
 
-            // Bottom tool dock
-            bottomDock
+            toolDock
                 .background(Theme.background)
         }
     }
 
+    // MARK: - iPad Side-Inspector Workspace (Lightroom Desktop style)
+
+    private var iPadWorkspace: some View {
+        VStack(spacing: 0) {
+            topToolbar
+                .background(Theme.panel)
+
+            Divider().background(Theme.divider)
+
+            HStack(spacing: 0) {
+                ZoomableCanvasView(viewModel: viewModel, selectedAspect: selectedAspect)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.background)
+
+                Divider().background(Theme.divider)
+
+                VStack(spacing: 0) {
+                    toolDock
+                        .background(Theme.background)
+
+                    Divider().background(Theme.divider)
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        activePanelView
+                            .padding(.top, 12)
+                            .padding(.bottom, 18)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .background(Theme.panel)
+                }
+                .frame(width: 356)
+            }
+        }
+    }
+
+    // MARK: - Shared Toolbar
+
     private var topToolbar: some View {
-        HStack(spacing: 10) {
-            // Import menu (Photos / Files RAW / Demo)
+        HStack(spacing: 6) {
+            // Import / Project menu
             Menu {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
                     Label("Depuis Photos", systemImage: "photo")
@@ -151,11 +220,26 @@ struct ContentView: View {
                 } label: {
                     Label("RAW / DNG / TIFF (Fichiers)", systemImage: "folder")
                 }
+                Button {
+                    viewModel.saveCurrentProject()
+                } label: {
+                    Label("Sauvegarder le projet", systemImage: "square.and.arrow.down.on.square")
+                }
+                Button {
+                    viewModel.showLUTPicker = true
+                } label: {
+                    Label("Importer une LUT .cube", systemImage: "cube.transparent")
+                }
                 Divider()
                 Button {
                     viewModel.loadSampleImage()
                 } label: {
                     Label("Image studio démo", systemImage: "sparkles")
+                }
+                Button {
+                    viewModel.asset = nil
+                } label: {
+                    Label("Retour accueil / Projets", systemImage: "house")
                 }
                 Divider()
                 Button(role: .destructive) {
@@ -165,35 +249,42 @@ struct ContentView: View {
                 }
             } label: {
                 Image(systemName: "plus.square")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundColor(Theme.textPrimary)
-                    .frame(width: 34, height: 34)
+                    .frame(width: 30, height: 32)
             }
 
             // Undo / Redo
-            HStack(spacing: 2) {
-                Button {
-                    viewModel.undo()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(viewModel.canUndo ? Theme.textPrimary : Theme.textMuted)
-                        .frame(width: 32, height: 32)
-                }
-                .disabled(!viewModel.canUndo)
-
-                Button {
-                    viewModel.redo()
-                } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(viewModel.canRedo ? Theme.textPrimary : Theme.textMuted)
-                        .frame(width: 32, height: 32)
-                }
-                .disabled(!viewModel.canRedo)
+            Button { viewModel.undo() } label: {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(viewModel.canUndo ? Theme.textPrimary : Theme.textMuted)
+                    .frame(width: 28, height: 32)
             }
+            .disabled(!viewModel.canUndo)
+
+            Button { viewModel.redo() } label: {
+                Image(systemName: "arrow.uturn.forward")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(viewModel.canRedo ? Theme.textPrimary : Theme.textMuted)
+                    .frame(width: 28, height: 32)
+            }
+            .disabled(!viewModel.canRedo)
 
             Spacer()
+
+            // Zebra clipping warnings toggle
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    viewModel.showClippingOverlay.toggle()
+                }
+                viewModel.scheduleRender(immediate: true)
+            } label: {
+                Image(systemName: "sun.max.trianglebadge.exclamationmark")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(viewModel.showClippingOverlay ? Theme.danger : Theme.textSecondary)
+                    .frame(width: 28, height: 32)
+            }
 
             // Histogram toggle
             Button {
@@ -202,28 +293,28 @@ struct ContentView: View {
                 }
             } label: {
                 Image(systemName: "chart.bar.xaxis")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(viewModel.showHistogram ? Theme.accent : Theme.textSecondary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 28, height: 32)
             }
 
-            // Split Before / After slider toggle
+            // Split Before / After toggle
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
                     viewModel.isSplitCompareMode.toggle()
                 }
             } label: {
                 Image(systemName: "square.split.2x1")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(viewModel.isSplitCompareMode ? Theme.rawAmber : Theme.textSecondary)
-                    .frame(width: 30, height: 32)
+                    .frame(width: 28, height: 32)
             }
 
             // Hold to peek original (Before)
             Image(systemName: viewModel.isComparing ? "eye.fill" : "eye")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(viewModel.isComparing ? Theme.rawAmber : Theme.textSecondary)
-                .frame(width: 30, height: 32)
+                .frame(width: 28, height: 32)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -236,29 +327,29 @@ struct ContentView: View {
                 viewModel.showMetadataSheet = true
             } label: {
                 Image(systemName: "info.circle")
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundColor(Theme.textSecondary)
-                    .frame(width: 30, height: 32)
+                    .frame(width: 26, height: 32)
             }
 
             // Export button
             Button {
                 viewModel.showExportSheet = true
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3) {
                     Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                     Text("Export")
-                        .font(.system(size: 12, weight: .bold))
+                        .font(.system(size: 11, weight: .bold))
                 }
                 .foregroundColor(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .background(Capsule().fill(Theme.accent))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
     }
 
     @ViewBuilder
@@ -268,6 +359,8 @@ struct ContentView: View {
             PresetsPanel(viewModel: viewModel)
         case .adjust:
             AdjustmentsPanel(viewModel: viewModel)
+        case .colorPro:
+            ColorGradingPanel(viewModel: viewModel)
         case .crop:
             CropTransformPanel(viewModel: viewModel, selectedAspect: $selectedAspect)
         case .ai:
@@ -277,17 +370,18 @@ struct ContentView: View {
         }
     }
 
-    private var bottomDock: some View {
+    private var toolDock: some View {
         HStack(spacing: 0) {
             ForEach(EditorTool.allCases) { tool in
                 let isSelected = viewModel.activeTool == tool
+                let activeColor: Color = (tool == .ai) ? Theme.aiPurple : (tool == .colorPro ? Theme.rawAmber : Theme.accent)
                 Button {
                     let wasCrop = (viewModel.activeTool == .crop)
                     let isCrop = (tool == .crop)
                     withAnimation(.easeInOut(duration: 0.16)) {
                         viewModel.activeTool = tool
                         viewModel.isDrawingActive = (tool == .layers && viewModel.activeLayerTab == .draw)
-                        viewModel.isEraserBrushActive = (tool == .ai && viewModel.activeAITab == .eraser)
+                        viewModel.isRetouchBrushActive = (tool == .ai && viewModel.activeAITab == .retouch)
                         if tool != .layers {
                             viewModel.selectedOverlayID = nil
                         }
@@ -296,21 +390,22 @@ struct ContentView: View {
                         viewModel.scheduleRender(immediate: true)
                     }
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 3) {
                         Image(systemName: tool.systemImage)
-                            .font(.system(size: 17, weight: isSelected ? .bold : .medium))
+                            .font(.system(size: 16, weight: isSelected ? .bold : .medium))
                         Text(tool.title)
-                            .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+                            .font(.system(size: 9, weight: isSelected ? .bold : .medium))
+                            .lineLimit(1)
                     }
-                    .foregroundColor(isSelected ? (tool == .ai ? Theme.aiPurple : Theme.accent) : Theme.textSecondary)
+                    .foregroundColor(isSelected ? activeColor : Theme.textSecondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 9)
                     .background(
                         VStack {
                             if isSelected {
                                 Capsule()
-                                    .fill(tool == .ai ? Theme.aiPurple : Theme.accent)
-                                    .frame(width: 24, height: 2.5)
+                                    .fill(activeColor)
+                                    .frame(width: 22, height: 2.5)
                             } else {
                                 Color.clear.frame(height: 2.5)
                             }
@@ -320,7 +415,7 @@ struct ContentView: View {
                 }
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .padding(.bottom, 4)
     }
 }

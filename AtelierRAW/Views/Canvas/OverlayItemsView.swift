@@ -1,13 +1,15 @@
 import SwiftUI
 
-/// Renders interactive drag/pinch/rotate text, symbol/sticker, and shape overlays on top of the canvas.
+/// Renders interactive drag/pinch/rotate text, symbol/sticker, and shape overlays with blend modes and proper undo snapshots.
 struct OverlayItemsView: View {
     let items: [OverlayItem]
     let canvasSize: CGSize
     let selectedID: UUID?
     let isInteractive: Bool
     let onSelect: (UUID?) -> Void
-    let onUpdate: (OverlayItem, Bool) -> Void
+    let onEditingBegan: () -> Void
+    let onUpdateLive: (OverlayItem) -> Void
+    let onEditingEnded: () -> Void
     let onEditText: (OverlayItem) -> Void
     let onDelete: (UUID) -> Void
 
@@ -20,7 +22,9 @@ struct OverlayItemsView: View {
                     isSelected: item.id == selectedID && isInteractive,
                     isInteractive: isInteractive,
                     onSelect: { onSelect(item.id) },
-                    onUpdate: onUpdate,
+                    onEditingBegan: onEditingBegan,
+                    onUpdateLive: onUpdateLive,
+                    onEditingEnded: onEditingEnded,
                     onEditText: { onEditText(item) },
                     onDelete: { onDelete(item.id) }
                 )
@@ -36,7 +40,9 @@ private struct SingleOverlayNode: View {
     let isSelected: Bool
     let isInteractive: Bool
     let onSelect: () -> Void
-    let onUpdate: (OverlayItem, Bool) -> Void
+    let onEditingBegan: () -> Void
+    let onUpdateLive: (OverlayItem) -> Void
+    let onEditingEnded: () -> Void
     let onEditText: () -> Void
     let onDelete: () -> Void
 
@@ -50,6 +56,7 @@ private struct SingleOverlayNode: View {
 
         content(shortSide: shortSide)
             .opacity(item.opacity)
+            .blendMode(item.blendMode.swiftUIMode)
             .shadow(color: item.hasShadow ? .black.opacity(0.6) : .clear, radius: 4, y: 2)
             .padding(8)
             .overlay(
@@ -86,6 +93,7 @@ private struct SingleOverlayNode: View {
                         guard canvasSize.width > 1, canvasSize.height > 1 else { return }
                         if dragStartPos == nil {
                             dragStartPos = item.position
+                            onEditingBegan()
                             onSelect()
                         }
                         guard let start = dragStartPos else { return }
@@ -94,39 +102,45 @@ private struct SingleOverlayNode: View {
                             x: max(0.03, min(0.97, start.x + value.translation.width / canvasSize.width)),
                             y: max(0.03, min(0.97, start.y + value.translation.height / canvasSize.height))
                         )
-                        onUpdate(updated, false)
+                        onUpdateLive(updated)
                     }
                     .onEnded { _ in
                         dragStartPos = nil
-                        onUpdate(item, true)
+                        onEditingEnded()
                     }
             )
             .simultaneousGesture(
                 MagnificationGesture()
                     .onChanged { mag in
-                        if startScale == nil { startScale = item.scale }
+                        if startScale == nil {
+                            startScale = item.scale
+                            onEditingBegan()
+                        }
                         guard let base = startScale else { return }
                         var updated = item
                         updated.scale = max(0.35, min(3.8, base * mag))
-                        onUpdate(updated, false)
+                        onUpdateLive(updated)
                     }
                     .onEnded { _ in
                         startScale = nil
-                        onUpdate(item, true)
+                        onEditingEnded()
                     }
             )
             .simultaneousGesture(
                 RotationGesture()
                     .onChanged { angle in
-                        if startRotation == nil { startRotation = item.rotationDegrees }
+                        if startRotation == nil {
+                            startRotation = item.rotationDegrees
+                            onEditingBegan()
+                        }
                         guard let base = startRotation else { return }
                         var updated = item
                         updated.rotationDegrees = base + angle.degrees
-                        onUpdate(updated, false)
+                        onUpdateLive(updated)
                     }
                     .onEnded { _ in
                         startRotation = nil
-                        onUpdate(item, true)
+                        onEditingEnded()
                     }
             )
     }

@@ -33,6 +33,7 @@ final class ImageProcessor {
         asset: LoadedImageAsset,
         state: EditState,
         foregroundMask: CIImage?,
+        activeLUT: ParsedCubeLUT? = nil,
         isPreview: Bool,
         maxPreviewDimension: CGFloat = 1600,
         applyCrop: Bool = true
@@ -50,26 +51,53 @@ final class ImageProcessor {
             }
         }
 
-        // 1. Magic Eraser (applied before tone/color so patched region grades cohesively)
+        // 1. Magic Eraser & Clone Stamp (before tone/color so retouched regions grade cohesively)
         if !state.eraserStrokes.isEmpty {
             image = AIEngine.applyMagicEraser(to: image, strokes: state.eraserStrokes)
             image = normalizeOrigin(image)
         }
+        if !state.cloneStrokes.isEmpty {
+            image = RetouchEngine.applyCloneStamp(to: image, strokes: state.cloneStrokes, context: context)
+            image = normalizeOrigin(image)
+        }
 
-        // 2. AI Background replacement / cutout
+        // 2. Local AI Mask Adjustments (Subject vs Background via Vision mask)
+        if state.hasLocalMaskChanges, let mask = foregroundMask {
+            image = applyLocalMaskAdjustments(to: image, mask: mask, state: state)
+            image = normalizeOrigin(image)
+        }
+
+        // 3. AI Background replacement / cutout
         if state.backgroundMode != .original, let mask = foregroundMask {
             image = applyBackgroundReplacement(to: image, mask: mask, state: state)
             image = normalizeOrigin(image)
         }
 
-        // 3. Presets + Light + Color + Detail + Effects
+        // 4. Presets + Light + Color + Detail + Effects
         image = applyColorAndTone(to: image, state: state)
 
-        // 4. Geometry (rotation, flip, straighten, optional crop)
+        // 5. Pro Color 3D LUT (RGB Curves + 8-band HSL + 3-way Color Grading)
+        if !state.toneCurves.isNeutral || !state.hslMixer.isNeutral || !state.colorGrading.isNeutral {
+            image = ColorCubeEngine.apply(
+                to: image,
+                curves: state.toneCurves,
+                hsl: state.hslMixer,
+                grading: state.colorGrading
+            )
+            image = normalizeOrigin(image)
+        }
+
+        // 6. Custom imported .cube 3D LUT
+        if let lut = activeLUT, let ref = state.activeLUT {
+            image = CubeLUTParser.apply(lut: lut, to: image, intensity: ref.intensity)
+            image = normalizeOrigin(image)
+        }
+
+        // 7. Geometry (rotation, flip, straighten, optional crop)
         image = applyGeometry(to: image, state: state, includeCrop: applyCrop)
         image = normalizeOrigin(image)
 
-        // 5. Lossless multi-stage upscaling (2x / 4x)
+        // 8. Lossless multi-stage upscaling (2x / 4x)
         if state.upscaleFactor != .none {
             image = UpscalerEngine.upscale(
                 image,
@@ -149,6 +177,7 @@ final class ImageProcessor {
                 cg.rotate(by: CGFloat(item.rotationDegrees * .pi / 180.0))
                 cg.scaleBy(x: item.scale, y: item.scale)
                 cg.setAlpha(CGFloat(item.opacity))
+                cg.setBlendMode(item.blendMode.cgMode)
 
                 if item.hasShadow {
                     cg.setShadow(offset: CGSize(width: 0, height: 2), blur: shortSide * 0.015, color: UIColor.black.withAlphaComponent(0.55).cgColor)
@@ -220,6 +249,7 @@ final class ImageProcessor {
                 cg.rotate(by: CGFloat(item.rotationDegrees * .pi / 180.0))
                 cg.scaleBy(x: item.scale, y: item.scale)
                 cg.setAlpha(CGFloat(item.opacity))
+                cg.setBlendMode(item.blendMode.cgMode)
 
                 if item.hasShadow {
                     cg.setShadow(offset: CGSize(width: 0, height: 2), blur: shortSide * 0.015, color: UIColor.black.withAlphaComponent(0.55).cgColor)
@@ -282,6 +312,78 @@ final class ImageProcessor {
         }
 
         return raw.outputImage ?? asset.baseCIImage
+    }
+
+    private func applyLocalMaskAdjustments(to image: CIImage, mask: CIImage, state: EditState) -> CIImage {
+        let extent = image.extent
+        let scaledMask: CIImage
+        if mask.extent.size != extent.size && mask.extent.width > 0 && mask.extent.height > 0 {
+            let sx = extent.width / mask.extent.width
+            let sy = extent.height / mask.extent.height
+            scaledMask = mask
+                .transformed(by: CGAffineTransform(translationX: -mask.extent.origin.x, y: -mask.extent.origin.y))
+                .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+                .cropped(to: extent)
+        } else {
+            scaledMask = mask.cropped(to: extent)
+        }
+
+        var result = image
+        if !state.subjectMaskAdjustment.isNeutral {
+            let adjustedSubject = applyLocalAdjustment(state.subjectMaskAdjustment, to: result)
+            result = adjustedSubject.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: result,
+                kCIInputMaskImageKey: scaledMask
+            ]).cropped(to: extent)
+        }
+        if !state.backgroundMaskAdjustment.isNeutral {
+            let adjustedBG = applyLocalAdjustment(state.backgroundMaskAdjustment, to: result)
+            let inverseMask = scaledMask.applyingFilter("CIColorInvert").cropped(to: extent)
+            result = adjustedBG.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: result,
+                kCIInputMaskImageKey: inverseMask
+            ]).cropped(to: extent)
+        }
+        return result
+    }
+
+    private func applyLocalAdjustment(_ adj: LocalMaskAdjustment, to input: CIImage) -> CIImage {
+        var img = input
+        if abs(adj.exposure) > 0.001 {
+            img = img.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: adj.exposure])
+        }
+        if abs(adj.contrast) > 0.001 || abs(adj.saturation) > 0.001 {
+            img = img.applyingFilter("CIColorControls", parameters: [
+                kCIInputContrastKey: max(0.25, 1.0 + adj.contrast * 0.55),
+                kCIInputSaturationKey: max(0.0, 1.0 + adj.saturation)
+            ])
+        }
+        if abs(adj.temperature) > 0.1 {
+            img = img.applyingFilter("CITemperatureAndTint", parameters: [
+                "inputNeutral": CIVector(x: 6500, y: 0),
+                "inputTargetNeutral": CIVector(x: 6500 - adj.temperature * 30.0, y: 0)
+            ])
+        }
+        if abs(adj.vibrance) > 0.001 {
+            img = img.applyingFilter("CIVibrance", parameters: ["inputAmount": adj.vibrance])
+        }
+        if abs(adj.clarity) > 0.001 {
+            if adj.clarity > 0 {
+                img = img.applyingFilter("CIUnsharpMask", parameters: [
+                    kCIInputRadiusKey: 2.5,
+                    kCIInputIntensityKey: adj.clarity * 0.7
+                ])
+            } else {
+                img = img
+                    .clampedToExtent()
+                    .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: abs(adj.clarity) * 4.5])
+                    .cropped(to: input.extent)
+            }
+        }
+        if adj.sharpness > 0.001 {
+            img = img.applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: adj.sharpness])
+        }
+        return img.cropped(to: input.extent)
     }
 
     private func applyBackgroundReplacement(to image: CIImage, mask: CIImage, state: EditState) -> CIImage {

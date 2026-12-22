@@ -1,8 +1,29 @@
-# AtelierRAW — Éditeur photo pro iOS (SwiftUI · RAW · TIFF · IA · Upscale 4×)
+# AtelierRAW v2.0 — Éditeur photo pro iOS (SwiftUI · RAW · Courbes RVB · HSL · LUT `.cube` · IA · Upscale 4×)
 
-**AtelierRAW** est une application iOS native en **SwiftUI + CoreImage (Metal RGBA16F) + Vision + PencilKit**, inspirée de l'ergonomie sombre de Lightroom / Photoshop, avec un workflow **GitHub Actions macOS** prêt à générer automatiquement le fichier **`AtelierRAW.ipa`** (non signé, installable via AltStore, Sideloadly, SideStore ou TrollStore).
+**AtelierRAW** est une application iOS & iPadOS native en **SwiftUI + CoreImage (Metal RGBA16F) + Vision + PencilKit**, inspirée de l'ergonomie sombre de Lightroom / Photoshop, avec un workflow **GitHub Actions macOS** prêt à générer automatiquement **`AtelierRAW.ipa`** (non signé, installable via AltStore, Sideloadly, SideStore ou TrollStore).
 
-## Fonctionnalités incluses
+## Nouveautés v2.0
+
+- **Pro Color (`Couleur+`)** :
+  - **Courbes RVB interactives** (5 points lissés Catmull-Rom sur canaux Master / Rouge / Vert / Bleu + histogramme de fond)
+  - **Mixeur HSL 8 couleurs** (Rouge, Orange, Jaune, Vert, Cyan, Bleu, Violet, Magenta — Teinte, Saturation, Luminance)
+  - **Color Grading 3 voies** (roues Ombres / Tons moyens / Hautes lumières + balance)
+  - **Import de LUTs 3D `.cube`** (Adobe / DaVinci Resolve via `CIColorCubeWithColorSpace`)
+  - Le tout fusionné dans un **seul 3D Color Cube `32³` GPU** ultra-rapide !
+- **Retouches locales IA & Tampon de duplication** :
+  - Réglages indépendants **Sujet IA** vs **Fond IA** grâce au masque Vision
+  - **Tampon de duplication (Clone Stamp)** avec pinceau adouci et viseur source
+  - **Loupe de précision ×2,6** flottant au-dessus du doigt pendant la retouche
+- **Workflow pro** :
+  - **Mes presets personnalisés** (sauvegarde JSON locale dans *Filtres*)
+  - **Projets récents** sauvegardés localement (reprise non destructive depuis l'écran d'accueil)
+  - **Alertes Zebra** (hautes lumières cramées en rouge / ombres bouchées en bleu)
+- **Cadres galerie, Filigrane EXIF & Calques avancés** :
+  - Cadres *Galerie blanc*, *Studio noir*, *Polaroid EXIF* (focale, ouverture, vitesse, ISO automatiques) + filigrane
+  - **Opacité + modes de fusion** (*Normal*, *Produit*, *Écran*, *Incrustation*, *Tamisée*) sur les calques + correction de l'historique Annuler/Rétablir
+- **Interface iPad optimisée** : canvas pleine hauteur à gauche + panneau latéral inspecteur fixe (`356 pt`) à droite.
+
+## Fonctionnalités de base
 
 - **Support RAW & formats pro** (`RawLoader.swift`)
   - Décodage natif **`CIRAWFilter`** : DNG, CR2, CR3, NEF, ARW, RAF, ORF, RW2…
@@ -27,7 +48,7 @@
   - Redimensionnement progressif par paliers de 2× (`CILanczosScaleTransform` en RGBA16F) avec débruitage fin préalable et récupération de netteté luminance anti-halo (plafond de sécurité GPU à `8192 px`)
 - **Calques : Dessin, Texte, Formes & Stickers**
   - **PencilKit** (`PKCanvasView` + palette Apple `PKToolPicker`, doigt et Apple Pencil)
-  - **Textes** stylisables (4 typographies, 8 couleurs, ombre, glisser/pincer/pivoter, double-tap pour éditer)
+  - **Textes** stylisables (4 typographies, 8 couleurs, ombre, opacité, modes de fusion, glisser/pincer/pivoter, double-tap pour éditer)
   - **Formes & stickers** (SF Symbols, rectangles, cercles, flèches, étoiles, badges plein/contour)
 - **Workflow pro**
   - Histogramme **RGB + Luminance** temps réel (`CIAreaHistogram`)

@@ -1,8 +1,9 @@
 import SwiftUI
 import PencilKit
 
-/// Main studio canvas supporting zoom/pan, checkerboard transparency, Before/After split slider,
-/// PencilKit drawing, Magic Eraser brush, interactive crop frame, and drag/pinch/rotate overlays.
+/// Main studio canvas supporting zoom/pan, checkerboard transparency, Zebra clipping warnings,
+/// Before/After split slider, PencilKit drawing, Magic Eraser & Clone Stamp with Precision Loupe,
+/// interactive crop frame, and blend-mode overlays.
 struct ZoomableCanvasView: View {
     @ObservedObject var viewModel: PhotoEditorViewModel
     let selectedAspect: CropAspectPreset
@@ -14,7 +15,7 @@ struct ZoomableCanvasView: View {
 
     private var disableZoomGestures: Bool {
         viewModel.isDrawingActive ||
-        viewModel.isEraserBrushActive ||
+        viewModel.isRetouchBrushActive ||
         viewModel.activeTool == .crop ||
         viewModel.selectedOverlayID != nil
     }
@@ -45,7 +46,16 @@ struct ZoomableCanvasView: View {
                                 .frame(width: fitSize.width, height: fitSize.height)
                         }
 
-                        // PencilKit freehand drawing layer (always visible, interactive when Draw tool active)
+                        // Highlight / Shadow clipping Zebra overlay (Lightroom-style)
+                        if viewModel.showClippingOverlay, !viewModel.isComparing, let zebra = viewModel.clippingOverlayImage {
+                            Image(uiImage: zebra)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: fitSize.width, height: fitSize.height)
+                                .allowsHitTesting(false)
+                        }
+
+                        // PencilKit freehand drawing layer
                         DrawingCanvasView(
                             drawing: $viewModel.drawing,
                             isActive: viewModel.isDrawingActive && viewModel.activeTool == .layers,
@@ -56,27 +66,39 @@ struct ZoomableCanvasView: View {
                         .frame(width: fitSize.width, height: fitSize.height)
                         .allowsHitTesting(viewModel.isDrawingActive && viewModel.activeTool == .layers)
 
-                        // Text, Sticker & Shape overlays
+                        // Text, Sticker & Shape overlays (with fixed undo + blend modes)
                         OverlayItemsView(
                             items: viewModel.editState.overlayItems,
                             canvasSize: fitSize,
                             selectedID: viewModel.selectedOverlayID,
                             isInteractive: viewModel.activeTool == .layers && !viewModel.isDrawingActive,
                             onSelect: { id in viewModel.selectedOverlayID = id },
-                            onUpdate: { updated, commit in
-                                viewModel.updateOverlay(updated, recordHistory: commit)
-                            },
+                            onEditingBegan: { viewModel.beginInteractiveChange() },
+                            onUpdateLive: { updated in viewModel.updateOverlayLive(updated) },
+                            onEditingEnded: { viewModel.endInteractiveChange() },
                             onEditText: { item in viewModel.beginEditText(item) },
                             onDelete: { id in viewModel.deleteOverlay(id) }
                         )
 
-                        // Magic Eraser interactive brush overlay
-                        if viewModel.isEraserBrushActive && viewModel.activeTool == .ai {
+                        // Magic Eraser & Clone Stamp overlay with live 2.6x Precision Loupe
+                        if viewModel.isRetouchBrushActive && viewModel.activeTool == .ai {
                             MagicEraserOverlayView(
                                 imageSize: fitSize,
-                                brushRelativeRadius: viewModel.eraserBrushSize,
-                                onCommitStroke: { stroke in
+                                previewImage: displayImage,
+                                brushRelativeRadius: viewModel.retouchBrushSize,
+                                mode: viewModel.activeRetouchMode,
+                                cloneSourcePoint: viewModel.cloneSourcePoint,
+                                isPickingSource: viewModel.isPickingCloneSource,
+                                onPickSource: { pt in
+                                    viewModel.cloneSourcePoint = pt
+                                    viewModel.isPickingCloneSource = false
+                                    viewModel.showToast("Source mémorisée · peins pour dupliquer")
+                                },
+                                onCommitEraserStroke: { stroke in
                                     viewModel.addEraserStroke(stroke)
+                                },
+                                onCommitCloneStroke: { stroke in
+                                    viewModel.addCloneStroke(stroke)
                                 }
                             )
                         }
@@ -87,12 +109,8 @@ struct ZoomableCanvasView: View {
                                 cropRect: $viewModel.editState.cropRect,
                                 containerSize: fitSize,
                                 aspectRatio: selectedAspect.ratio,
-                                onEditingBegan: {
-                                    viewModel.beginInteractiveChange()
-                                },
-                                onEditingEnded: {
-                                    viewModel.endInteractiveChange()
-                                }
+                                onEditingBegan: { viewModel.beginInteractiveChange() },
+                                onEditingEnded: { viewModel.endInteractiveChange() }
                             )
                         }
                     }
@@ -114,18 +132,27 @@ struct ZoomableCanvasView: View {
                         .padding(12)
                     }
 
-                    // Active badge (Before / RAW / Upscale 2x/4x) top-right
+                    // Active status badges top-right
                     VStack {
                         HStack {
                             Spacer()
-                            VStack(alignment: .trailing, spacing: 6) {
+                            VStack(alignment: .trailing, spacing: 5) {
                                 if viewModel.isComparing {
                                     statusPill(text: "AVANT (ORIGINAL)", color: Theme.rawAmber)
+                                }
+                                if viewModel.showClippingOverlay {
+                                    statusPill(text: "ZEBRA R/B", color: Theme.danger)
                                 }
                                 if let doc = viewModel.asset?.document, doc.isRAW {
                                     statusPill(text: "RAW \(doc.bitDepth)-BIT", color: Theme.rawAmber)
                                 } else if let doc = viewModel.asset?.document, doc.isTIFF {
                                     statusPill(text: "TIFF \(doc.bitDepth)-BIT", color: Theme.accent)
+                                }
+                                if viewModel.activeLUT != nil {
+                                    statusPill(text: "LUT .CUBE", color: Theme.rawAmber)
+                                }
+                                if viewModel.editState.frameSettings.isActive {
+                                    statusPill(text: "CADRE", color: Theme.success)
                                 }
                                 if viewModel.editState.upscaleFactor != .none {
                                     statusPill(text: "UPSCALE \(viewModel.editState.upscaleFactor.label)", color: Theme.aiPurple)
@@ -215,7 +242,6 @@ struct ZoomableCanvasView: View {
                     }
                 )
 
-            // Divider handle
             ZStack {
                 Rectangle()
                     .fill(Color.white)

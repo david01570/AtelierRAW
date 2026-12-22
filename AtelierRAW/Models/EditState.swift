@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 /// Represents a single normalized brush stroke for the Magic Eraser mask.
-struct EraserStroke: Identifiable, Equatable {
+struct EraserStroke: Identifiable, Codable, Equatable {
     let id: UUID
     /// Points in normalized image coordinates (0...1, origin top-left).
     var points: [CGPoint]
@@ -17,7 +17,7 @@ struct EraserStroke: Identifiable, Equatable {
 }
 
 /// Background replacement mode when AI background removal is active.
-enum BackgroundReplacementMode: String, CaseIterable, Identifiable {
+enum BackgroundReplacementMode: String, CaseIterable, Identifiable, Codable, Equatable {
     case original
     case transparent
     case solidWhite
@@ -42,7 +42,7 @@ enum BackgroundReplacementMode: String, CaseIterable, Identifiable {
 }
 
 /// Non-destructive crop rectangle normalized in [0, 1] with origin at top-left.
-struct NormalizedCropRect: Equatable {
+struct NormalizedCropRect: Codable, Equatable {
     var x: CGFloat = 0
     var y: CGFloat = 0
     var width: CGFloat = 1
@@ -67,7 +67,7 @@ struct NormalizedCropRect: Equatable {
 }
 
 /// Lossless upscaling mode.
-enum UpscaleFactor: Int, CaseIterable, Identifiable {
+enum UpscaleFactor: Int, CaseIterable, Identifiable, Codable, Equatable {
     case none = 1
     case x2 = 2
     case x4 = 4
@@ -91,10 +91,10 @@ enum UpscaleFactor: Int, CaseIterable, Identifiable {
     }
 }
 
-/// Complete non-destructive editing pipeline state.
-struct EditState: Equatable {
+/// Complete non-destructive editing pipeline state (v2.0, fully Codable for presets & recent projects).
+struct EditState: Codable, Equatable {
     // MARK: - RAW Develop (CIRAWFilter)
-    var rawBoost: Double = 0.5            // 0...1 (default CIRAWFilter boost around 0.5-1.0)
+    var rawBoost: Double = 0.5            // 0...1
     var rawShadowBias: Double = 0.0       // -1...1
     var rawLocalToneMap: Double = 0.0     // 0...1
     var rawLuminanceNoise: Double = 0.15  // 0...1
@@ -110,25 +110,31 @@ struct EditState: Equatable {
     var whites: Double = 0.0              // -1.0 ... +1.0
     var blacks: Double = 0.0              // -1.0 ... +1.0
     var brightness: Double = 0.0          // -0.5 ... +0.5
-    var gamma: Double = 0.0               // -1.0 ... +1.0 (mapped inversely to power)
+    var gamma: Double = 0.0               // -1.0 ... +1.0
 
     // MARK: - Color / Couleur
-    var temperature: Double = 0.0         // -100 ... +100 (warm/cool)
-    var tint: Double = 0.0                // -100 ... +100 (green/magenta)
+    var temperature: Double = 0.0         // -100 ... +100
+    var tint: Double = 0.0                // -100 ... +100
     var vibrance: Double = 0.0            // -1.0 ... +1.0
     var saturation: Double = 0.0          // -1.0 ... +1.0
     var hue: Double = 0.0                 // -180 ... +180 degrees
     var blackAndWhite: Bool = false
 
+    // MARK: - Pro Color (v2.0): Curves, HSL 8-band, Color Grading 3-way, .cube LUT
+    var toneCurves: ToneCurvesState = ToneCurvesState()
+    var hslMixer: HSLColorMixer = HSLColorMixer()
+    var colorGrading: ColorGradingState = ColorGradingState()
+    var activeLUT: ActiveLUTReference? = nil
+
     // MARK: - Detail / Détail
     var sharpness: Double = 0.0           // 0 ... 2.0
-    var clarity: Double = 0.0             // -1.0 ... +1.0 (unsharp local contrast)
+    var clarity: Double = 0.0             // -1.0 ... +1.0
     var noiseReduction: Double = 0.0      // 0 ... 1.0
 
     // MARK: - Effects / Effets
-    var vignette: Double = 0.0            // -1.0 (white) ... +1.0 (dark)
+    var vignette: Double = 0.0            // -1.0 ... +1.0
     var grain: Double = 0.0               // 0 ... 1.0
-    var fade: Double = 0.0                // 0 ... 1.0 (matte lifted blacks)
+    var fade: Double = 0.0                // 0 ... 1.0
     var bloom: Double = 0.0               // 0 ... 1.0
 
     // MARK: - Preset Filter
@@ -137,21 +143,25 @@ struct EditState: Equatable {
 
     // MARK: - Geometry / Crop & Transform
     var straightenDegrees: Double = 0.0   // -45 ... +45
-    var quarterTurns: Int = 0             // 0, 1, 2, 3 (90° CW steps)
+    var quarterTurns: Int = 0             // 0, 1, 2, 3
     var flipHorizontal: Bool = false
     var flipVertical: Bool = false
     var cropRect: NormalizedCropRect = .full
 
-    // MARK: - AI & Lossless Upscale
+    // MARK: - AI, Local Masks, Clone Stamp & Lossless Upscale
     var backgroundMode: BackgroundReplacementMode = .original
     var backgroundBlurRadius: Double = 22.0
     var backgroundColorHex: String = "#1E293B"
+    var subjectMaskAdjustment: LocalMaskAdjustment = LocalMaskAdjustment()
+    var backgroundMaskAdjustment: LocalMaskAdjustment = LocalMaskAdjustment()
     var eraserStrokes: [EraserStroke] = []
+    var cloneStrokes: [CloneStampStroke] = []
     var upscaleFactor: UpscaleFactor = .none
     var upscaleEdgeRecovery: Double = 0.45 // 0 ... 1.0
 
-    // MARK: - Layers
+    // MARK: - Layers & Gallery Frame
     var overlayItems: [OverlayItem] = []
+    var frameSettings: FrameSettings = FrameSettings()
 
     var hasColorOrToneChanges: Bool {
         exposure != 0 || contrast != 0 || highlights != 0 || shadows != 0 ||
@@ -159,7 +169,16 @@ struct EditState: Equatable {
         temperature != 0 || tint != 0 || vibrance != 0 || saturation != 0 ||
         hue != 0 || blackAndWhite || sharpness != 0 || clarity != 0 ||
         noiseReduction != 0 || vignette != 0 || grain != 0 || fade != 0 ||
-        bloom != 0 || selectedPresetID != FilterPreset.noneID
+        bloom != 0 || selectedPresetID != FilterPreset.noneID ||
+        !toneCurves.isNeutral || !hslMixer.isNeutral || !colorGrading.isNeutral || activeLUT != nil
+    }
+
+    var hasProColorChanges: Bool {
+        !toneCurves.isNeutral || !hslMixer.isNeutral || !colorGrading.isNeutral || activeLUT != nil
+    }
+
+    var hasLocalMaskChanges: Bool {
+        !subjectMaskAdjustment.isNeutral || !backgroundMaskAdjustment.isNeutral
     }
 
     var hasGeometryChanges: Bool {
@@ -195,6 +214,13 @@ struct EditState: Equatable {
         bloom = 0
         selectedPresetID = FilterPreset.noneID
         presetIntensity = 1.0
+    }
+
+    mutating func resetProColor() {
+        toneCurves = ToneCurvesState()
+        hslMixer = HSLColorMixer()
+        colorGrading = ColorGradingState()
+        activeLUT = nil
     }
 
     mutating func resetGeometry() {

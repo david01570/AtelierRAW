@@ -14,8 +14,15 @@ final class PhotoEditorViewModel: ObservableObject {
     @Published var asset: LoadedImageAsset?
     @Published var originalPreviewImage: UIImage?
     @Published var renderedPreviewImage: UIImage?
+    @Published var clippingOverlayImage: UIImage?
     @Published var histogram: HistogramData = .empty
     @Published var presetThumbnails: [String: UIImage] = [:]
+
+    // MARK: - Persistent Stores (v2.0)
+    @Published var customPresets: [CustomPreset] = PresetStore.load()
+    @Published var recentProjects: [SavedProjectEntry] = ProjectStore.loadIndex()
+    @Published var currentProjectID: UUID?
+    @Published var activeLUT: ParsedCubeLUT?
 
     // MARK: - Non-Destructive State & History
     @Published var editState = EditState()
@@ -29,24 +36,33 @@ final class PhotoEditorViewModel: ObservableObject {
     // MARK: - Active Tool & UI State
     @Published var activeTool: EditorTool = .adjust
     @Published var activeAdjustCategory: AdjustmentCategory = .light
+    @Published var activeProColorTab: ProColorTab = .curves
     @Published var activeAITab: AIToolTab = .enhance
     @Published var activeLayerTab: LayerSubTool = .draw
+    @Published var activeLocalMaskTarget: LocalMaskTarget = .subject
+    @Published var activeRetouchMode: RetouchSubMode = .eraser
 
     @Published var showHistogram = true
+    @Published var showClippingOverlay = false
     @Published var isComparing = false
     @Published var compareSplit: CGFloat = 0.5
     @Published var isSplitCompareMode = false
 
     @Published var isDrawingActive = false
-    @Published var isEraserBrushActive = false
-    @Published var eraserBrushSize: CGFloat = 0.045
+    @Published var isRetouchBrushActive = false
+    @Published var retouchBrushSize: CGFloat = 0.045
+    @Published var cloneSourcePoint: CGPoint?
+    @Published var isPickingCloneSource = false
     @Published var selectedOverlayID: UUID?
 
     // MARK: - Sheets & Alerts
     @Published var showDocumentPicker = false
+    @Published var showLUTPicker = false
     @Published var showExportSheet = false
     @Published var showMetadataSheet = false
     @Published var showAddTextSheet = false
+    @Published var showSavePresetAlert = false
+    @Published var presetNameDraft = ""
     @Published var editingTextDraft = ""
     @Published var editingTextID: UUID?
 
@@ -67,6 +83,7 @@ final class PhotoEditorViewModel: ObservableObject {
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
     var isRAWDocument: Bool { asset?.document.isRAW ?? false }
+    var hasForegroundMask: Bool { foregroundMask != nil }
 
     var projectedOutputSize: CGSize {
         guard let doc = asset?.document else { return .zero }
@@ -80,7 +97,7 @@ final class PhotoEditorViewModel: ObservableObject {
         return UpscalerEngine.projectedSize(for: cropped, factor: editState.upscaleFactor)
     }
 
-    // MARK: - Loading Images
+    // MARK: - Loading Images & Recent Projects
 
     func loadFromPhotosPicker(_ item: PhotosPickerItem?) {
         guard let item else { return }
@@ -100,7 +117,7 @@ final class PhotoEditorViewModel: ObservableObject {
                         typeHint: typeHint
                     )
                 }.value
-                applyLoadedAsset(loaded)
+                applyLoadedAsset(loaded, initialState: EditState(), projectID: nil)
             } catch {
                 showError(error.localizedDescription)
             }
@@ -117,7 +134,7 @@ final class PhotoEditorViewModel: ObservableObject {
                     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                     return try RawLoader.load(from: url)
                 }.value
-                applyLoadedAsset(loaded)
+                applyLoadedAsset(loaded, initialState: EditState(), projectID: nil)
             } catch {
                 showError(error.localizedDescription)
             }
@@ -130,47 +147,114 @@ final class PhotoEditorViewModel: ObservableObject {
         Task {
             let demo = SampleImageGenerator.makeDemoImage()
             let loaded = RawLoader.makeFromUIImage(demo, name: "Lac_Alpin_Demo.png")
-            applyLoadedAsset(loaded)
+            applyLoadedAsset(loaded, initialState: EditState(), projectID: nil)
             setBusy(false)
             showToast("Photo démo chargée · teste tous les outils")
         }
     }
 
-    private func applyLoadedAsset(_ loaded: LoadedImageAsset) {
+    func reopenProject(_ entry: SavedProjectEntry) {
+        let url = ProjectStore.imageURL(for: entry)
+        setBusy(true, message: "Ouverture du projet…")
+        Task {
+            do {
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try RawLoader.load(from: url)
+                }.value
+                applyLoadedAsset(loaded, initialState: entry.editState, projectID: entry.id)
+                if let lutRef = entry.editState.activeLUT {
+                    let lutURL = ProjectStore.lutURL(for: lutRef)
+                    self.activeLUT = try? CubeLUTParser.parse(from: lutURL)
+                }
+                showToast("Projet « \(entry.name) » repris")
+            } catch {
+                showError("Impossible de rouvrir ce projet : \(error.localizedDescription)")
+            }
+            setBusy(false)
+        }
+    }
+
+    func saveCurrentProject() {
+        guard let asset else { return }
+        let dataToSave: Data?
+        let ext: String
+        if let rawData = asset.sourceData {
+            dataToSave = rawData
+            ext = (asset.document.fileName as NSString).pathExtension
+        } else if let preview = originalPreviewImage, let png = preview.pngData() {
+            dataToSave = png
+            ext = "png"
+        } else {
+            dataToSave = nil
+            ext = "jpg"
+        }
+        guard let data = dataToSave else { return }
+
+        let saved = ProjectStore.saveProject(
+            id: currentProjectID,
+            name: (asset.document.fileName as NSString).deletingPathExtension,
+            sourceData: data,
+            fileExtension: ext.isEmpty ? "png" : ext,
+            formatLabel: asset.document.formatLabel,
+            isRAW: asset.document.isRAW,
+            thumbnail: renderedPreviewImage ?? originalPreviewImage,
+            editState: editState
+        )
+        if let saved {
+            currentProjectID = saved.id
+            recentProjects = ProjectStore.loadIndex()
+            showToast("Projet sauvegardé localement")
+        } else {
+            showError("Impossible d'enregistrer le projet.")
+        }
+    }
+
+    func deleteProject(_ id: UUID) {
+        ProjectStore.deleteProject(id)
+        recentProjects = ProjectStore.loadIndex()
+        if currentProjectID == id {
+            currentProjectID = nil
+        }
+    }
+
+    private func applyLoadedAsset(_ loaded: LoadedImageAsset, initialState: EditState, projectID: UUID?) {
         self.asset = loaded
-        self.editState = EditState()
+        self.editState = initialState
+        self.currentProjectID = projectID
         self.drawing = PKDrawing()
         self.foregroundMask = nil
+        self.activeLUT = nil
         self.undoStack.removeAll()
         self.redoStack.removeAll()
         self.selectedOverlayID = nil
+        self.cloneSourcePoint = nil
+        self.isPickingCloneSource = false
         self.isDrawingActive = false
-        self.isEraserBrushActive = false
+        self.isRetouchBrushActive = false
         self.activeAdjustCategory = loaded.document.isRAW ? .raw : .light
 
-        // Render clean baseline original preview
         let baseline = processor.buildPipelineImage(
             asset: loaded,
             state: EditState(),
             foregroundMask: nil,
+            activeLUT: nil,
             isPreview: true,
             maxPreviewDimension: 1400
         )
         self.originalPreviewImage = processor.renderUIImage(from: baseline)
         self.renderedPreviewImage = self.originalPreviewImage
 
-        // Generate preset thumbnails in background
         generatePresetThumbnails(for: loaded)
         scheduleRender(immediate: true)
     }
 
     private func generatePresetThumbnails(for loaded: LoadedImageAsset) {
         let base = loaded.baseCIImage
-        let processor = self.processor
+        let proc = self.processor
         Task.detached(priority: .utility) {
             var map: [String: UIImage] = [:]
             for preset in FilterPreset.all {
-                if let thumb = processor.renderPresetThumbnail(source: base, preset: preset, maxSide: 140) {
+                if let thumb = proc.renderPresetThumbnail(source: base, preset: preset, maxSide: 140) {
                     map[preset.id] = thumb
                 }
             }
@@ -178,6 +262,90 @@ final class PhotoEditorViewModel: ObservableObject {
                 self.presetThumbnails = map
             }
         }
+    }
+
+    // MARK: - Custom Presets & .cube LUTs
+
+    func saveCurrentAsCustomPreset() {
+        let trimmed = presetNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "Preset \(customPresets.count + 1)" : trimmed
+        let look = PresetStore.sanitizedLook(from: editState)
+        let preset = CustomPreset(name: finalName, state: look)
+        customPresets.insert(preset, at: 0)
+        PresetStore.save(customPresets)
+        presetNameDraft = ""
+        showToast("Preset « \(finalName) » sauvegardé")
+    }
+
+    func applyCustomPreset(_ preset: CustomPreset) {
+        mutateState { state in
+            let look = preset.state
+            state.exposure = look.exposure
+            state.contrast = look.contrast
+            state.highlights = look.highlights
+            state.shadows = look.shadows
+            state.whites = look.whites
+            state.blacks = look.blacks
+            state.brightness = look.brightness
+            state.gamma = look.gamma
+            state.temperature = look.temperature
+            state.tint = look.tint
+            state.vibrance = look.vibrance
+            state.saturation = look.saturation
+            state.hue = look.hue
+            state.blackAndWhite = look.blackAndWhite
+            state.toneCurves = look.toneCurves
+            state.hslMixer = look.hslMixer
+            state.colorGrading = look.colorGrading
+            state.sharpness = look.sharpness
+            state.clarity = look.clarity
+            state.noiseReduction = look.noiseReduction
+            state.vignette = look.vignette
+            state.grain = look.grain
+            state.fade = look.fade
+            state.bloom = look.bloom
+            state.selectedPresetID = look.selectedPresetID
+            state.presetIntensity = look.presetIntensity
+        }
+        if let lutRef = preset.state.activeLUT {
+            let url = ProjectStore.lutURL(for: lutRef)
+            if let parsed = try? CubeLUTParser.parse(from: url) {
+                activeLUT = parsed
+                editState.activeLUT = lutRef
+            }
+        }
+        scheduleRender(immediate: true)
+        showToast("Preset « \(preset.name) » appliqué")
+    }
+
+    func deleteCustomPreset(_ id: UUID) {
+        customPresets.removeAll { $0.id == id }
+        PresetStore.save(customPresets)
+    }
+
+    func importCubeLUT(from url: URL) {
+        setBusy(true, message: "Chargement LUT .cube…")
+        Task {
+            do {
+                let ref = try ProjectStore.storeLUT(from: url)
+                let storedURL = ProjectStore.lutURL(for: ref)
+                let parsed = try await Task.detached(priority: .userInitiated) {
+                    try CubeLUTParser.parse(from: storedURL)
+                }.value
+                self.activeLUT = parsed
+                self.mutateState { $0.activeLUT = ref }
+                self.showToast("LUT « \(parsed.name) » (\(parsed.dimension)³) chargée")
+            } catch {
+                showError(error.localizedDescription)
+            }
+            setBusy(false)
+        }
+    }
+
+    func clearLUT() {
+        activeLUT = nil
+        mutateState { $0.activeLUT = nil }
+        showToast("LUT retirée")
     }
 
     // MARK: - History & Mutations
@@ -234,7 +402,9 @@ final class PhotoEditorViewModel: ObservableObject {
         pushUndo(editState)
         editState = EditState()
         drawing = PKDrawing()
+        activeLUT = nil
         selectedOverlayID = nil
+        cloneSourcePoint = nil
         scheduleRender(immediate: true)
         showToast("Réglages réinitialisés")
     }
@@ -246,34 +416,46 @@ final class PhotoEditorViewModel: ObservableObject {
         showToast("Couleurs & lumière réinitialisées")
     }
 
+    func resetProColor() {
+        pushUndo(editState)
+        editState.resetProColor()
+        activeLUT = nil
+        scheduleRender(immediate: true)
+        showToast("Courbes, HSL & LUT réinitialisés")
+    }
+
     // MARK: - Live Preview Rendering
 
     func scheduleRender(immediate: Bool = false) {
         guard let asset else { return }
         let stateSnapshot = editState
         let maskSnapshot = foregroundMask
+        let lutSnapshot = activeLUT
         let shouldApplyCrop = (activeTool != .crop)
+        let computeClipping = showClippingOverlay
         let proc = processor
 
         renderTask?.cancel()
         renderTask = Task {
             if !immediate {
-                try? await Task.sleep(nanoseconds: 16_000_000) // ~60Hz debounce
+                try? await Task.sleep(nanoseconds: 16_000_000)
                 if Task.isCancelled { return }
             }
 
-            let output = await Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData) in
+            let output = await Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData, UIImage?) in
                 let ci = proc.buildPipelineImage(
                     asset: asset,
                     state: stateSnapshot,
                     foregroundMask: maskSnapshot,
+                    activeLUT: lutSnapshot,
                     isPreview: true,
                     maxPreviewDimension: 1400,
                     applyCrop: shouldApplyCrop
                 )
                 let ui = proc.renderUIImage(from: ci)
                 let hist = HistogramEngine.compute(from: ci, context: proc.context)
-                return (ui, hist)
+                let zebra = (computeClipping && ui != nil) ? RetouchEngine.renderClippingOverlay(from: ui!) : nil
+                return (ui, hist, zebra)
             }.value
 
             if Task.isCancelled { return }
@@ -281,21 +463,30 @@ final class PhotoEditorViewModel: ObservableObject {
                 self.renderedPreviewImage = img
             }
             self.histogram = output.1
+            self.clippingOverlayImage = output.2
         }
     }
 
-    // MARK: - AI Tools
+    // MARK: - AI Tools, Local Masks & Clone Stamp
 
     func runAutoEnhance() {
         guard let asset else { return }
         setBusy(true, message: "Analyse IA de la lumière…")
         let current = editState
         let mask = foregroundMask
+        let lut = activeLUT
         let proc = processor
 
         Task {
             let enhanced = await Task.detached(priority: .userInitiated) { () -> EditState in
-                let preview = proc.buildPipelineImage(asset: asset, state: current, foregroundMask: mask, isPreview: true, maxPreviewDimension: 640)
+                let preview = proc.buildPipelineImage(
+                    asset: asset,
+                    state: current,
+                    foregroundMask: mask,
+                    activeLUT: lut,
+                    isPreview: true,
+                    maxPreviewDimension: 640
+                )
                 return AIEngine.computeAutoEnhance(for: preview, current: current)
             }.value
 
@@ -307,13 +498,32 @@ final class PhotoEditorViewModel: ObservableObject {
         }
     }
 
+    func ensureForegroundMaskIfNeeded() {
+        guard let asset, foregroundMask == nil else { return }
+        setBusy(true, message: "Détourage IA du sujet (Vision)…")
+        let proc = processor
+        let baseCI = asset.baseCIImage
+        Task {
+            do {
+                let mask = try await Task.detached(priority: .userInitiated) {
+                    try AIEngine.generateForegroundMask(for: baseCI, context: proc.context)
+                }.value
+                self.foregroundMask = mask
+                self.scheduleRender(immediate: true)
+                self.showToast("Masque Sujet / Fond prêt")
+            } catch {
+                self.showError(error.localizedDescription)
+            }
+            self.setBusy(false)
+        }
+    }
+
     func selectBackgroundMode(_ mode: BackgroundReplacementMode) {
         guard let asset else { return }
         if mode == .original {
             mutateState { $0.backgroundMode = .original }
             return
         }
-
         if foregroundMask != nil {
             mutateState { $0.backgroundMode = mode }
             return
@@ -351,6 +561,21 @@ final class PhotoEditorViewModel: ObservableObject {
     func clearEraserStrokes() {
         guard !editState.eraserStrokes.isEmpty else { return }
         mutateState { $0.eraserStrokes.removeAll() }
+    }
+
+    func addCloneStroke(_ stroke: CloneStampStroke) {
+        guard !stroke.points.isEmpty else { return }
+        mutateState { $0.cloneStrokes.append(stroke) }
+    }
+
+    func undoLastCloneStroke() {
+        guard !editState.cloneStrokes.isEmpty else { return }
+        mutateState { _ = $0.cloneStrokes.popLast() }
+    }
+
+    func clearCloneStrokes() {
+        guard !editState.cloneStrokes.isEmpty else { return }
+        mutateState { $0.cloneStrokes.removeAll() }
     }
 
     // MARK: - Overlays
@@ -395,13 +620,9 @@ final class PhotoEditorViewModel: ObservableObject {
         selectedOverlayID = item.id
     }
 
-    func updateOverlay(_ item: OverlayItem, recordHistory: Bool = false) {
+    func updateOverlayLive(_ item: OverlayItem) {
         guard let idx = editState.overlayItems.firstIndex(where: { $0.id == item.id }) else { return }
-        if recordHistory {
-            mutateState { $0.overlayItems[idx] = item }
-        } else {
-            editState.overlayItems[idx] = item
-        }
+        editState.overlayItems[idx] = item
     }
 
     func deleteOverlay(_ id: UUID) {
@@ -424,6 +645,7 @@ final class PhotoEditorViewModel: ObservableObject {
         }
         let state = editState
         let mask = foregroundMask
+        let lut = activeLUT
         let currentDrawing = drawing
         let canvasSize = drawingCanvasSize
         let proc = processor
@@ -433,6 +655,7 @@ final class PhotoEditorViewModel: ObservableObject {
                 asset: asset,
                 state: state,
                 foregroundMask: mask,
+                activeLUT: lut,
                 drawing: currentDrawing,
                 drawingCanvasSize: canvasSize,
                 settings: settings,

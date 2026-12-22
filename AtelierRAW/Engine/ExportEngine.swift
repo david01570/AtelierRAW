@@ -38,16 +38,18 @@ enum ExportEngine {
         asset: LoadedImageAsset,
         state: EditState,
         foregroundMask: CIImage?,
+        activeLUT: ParsedCubeLUT? = nil,
         drawing: PKDrawing,
         drawingCanvasSize: CGSize,
         settings: ExportSettings,
         processor: ImageProcessor
     ) throws -> ExportedFile {
-        // 1. Render full-resolution CoreImage pipeline (including RAW develop + AI + upscale)
+        // 1. Render full-resolution CoreImage pipeline (including RAW develop + AI + Pro Color + LUT + upscale)
         var ciImage = processor.buildPipelineImage(
             asset: asset,
             state: state,
             foregroundMask: foregroundMask,
+            activeLUT: activeLUT,
             isPreview: false
         )
 
@@ -76,12 +78,13 @@ enum ExportEngine {
 
         let extent = ciImage.extent.integral
         let hasOverlays = (!drawing.strokes.isEmpty && drawingCanvasSize.width > 1) || !state.overlayItems.isEmpty
+        let hasFrame = state.frameSettings.isActive
         let metadata = settings.preserveMetadata ? sanitizedMetadata(from: asset.sourceMetadata) : [:]
 
         let outputData: Data
         let finalPixelSize: CGSize
 
-        if settings.format.supports16Bit && settings.bitDepth16 && !hasOverlays {
+        if settings.format.supports16Bit && settings.bitDepth16 && !hasOverlays && !hasFrame {
             // Pure 16-bit lossless export straight from CoreImage's float working buffer
             guard let cg16 = processor.context.createCGImage(
                 ciImage,
@@ -105,6 +108,10 @@ enum ExportEngine {
                     drawingCanvasSize: drawingCanvasSize,
                     overlays: state.overlayItems
                 )
+            }
+
+            if hasFrame {
+                baseUI = RetouchEngine.applyFrame(to: baseUI, settings: state.frameSettings, document: asset.document)
             }
 
             guard let cgImage = baseUI.cgImage else {
