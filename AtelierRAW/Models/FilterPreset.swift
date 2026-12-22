@@ -141,8 +141,8 @@ struct FilterPreset: Identifiable, Equatable {
             name: "Instant",
             category: "Vintage",
             ciFilterName: "CIPhotoEffectInstant",
-            fadeOffset: 0.22,
             temperatureOffset: 10,
+            fadeOffset: 0.22,
             vignetteOffset: 0.22,
             grainOffset: 0.25
         ),
