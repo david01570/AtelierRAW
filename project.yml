@@ -1,0 +1,61 @@
+name: AtelierRAW
+options:
+  bundleIdPrefix: com.atelierraw
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  defaultConfig: Release
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SUPPORTS_MACCATALYST: "NO"
+
+packages:
+  libwebp-Xcode:
+    url: https://github.com/SDWebImage/libwebp-Xcode.git
+    from: "1.6.0"
+
+targets:
+  AtelierRAW:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: AtelierRAW
+        excludes:
+          - "**/*.md"
+    dependencies:
+      - package: libwebp-Xcode
+        product: libwebp
+    settings:
+      base:
+        PRODUCT_NAME: AtelierRAW
+        PRODUCT_BUNDLE_IDENTIFIER: com.atelierraw.editor
+        INFOPLIST_FILE: AtelierRAW/App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        DEVELOPMENT_TEAM: ""
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
+        SWIFT_OPTIMIZATION_LEVEL: "-O"
+        DEAD_CODE_STRIPPING: "YES"
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: "NO"
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "DEBUG"
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+    scheme:
+      testTargets: []
+      gatherCoverageData: false

@@ -1,0 +1,117 @@
+name: Build AtelierRAW IPA
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      build_configuration:
+        description: "Configuration Xcode"
+        required: false
+        default: "Release"
+        type: choice
+        options:
+          - Release
+          - Debug
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-15
+    timeout-minutes: 25
+
+    env:
+      SCHEME: AtelierRAW
+      PROJECT_NAME: AtelierRAW
+      ARCHIVE_PATH: build/AtelierRAW.xcarchive
+      IPA_NAME: AtelierRAW.ipa
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select latest Xcode
+        run: |
+          echo "Available Xcode installations:"
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Verify app icon asset
+        run: |
+          ICON="AtelierRAW/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+          if [ ! -f "$ICON" ]; then
+            echo "AppIcon.png missing at $ICON" >&2
+            exit 1
+          fi
+          file "$ICON"
+
+      - name: Generate Xcode project with XcodeGen
+        run: |
+          xcodegen generate --spec project.yml
+          ls -la "${PROJECT_NAME}.xcodeproj"
+
+      - name: Resolve Swift Package dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME}" \
+            -clonedSourcePackagesDirPath build/SourcePackages
+
+      - name: Build unsigned iOS archive
+        run: |
+          CONFIG="${{ github.event.inputs.build_configuration || 'Release' }}"
+          xcodebuild archive \
+            -project "${PROJECT_NAME}.xcodeproj" \
+            -scheme "${SCHEME}" \
+            -configuration "${CONFIG}" \
+            -destination 'generic/platform=iOS' \
+            -archivePath "${ARCHIVE_PATH}" \
+            -clonedSourcePackagesDirPath build/SourcePackages \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Package .ipa
+        run: |
+          set -euo pipefail
+          rm -rf build/Payload "${IPA_NAME}"
+          mkdir -p build/Payload
+          cp -R "${ARCHIVE_PATH}/Products/Applications/${PROJECT_NAME}.app" build/Payload/
+          # Remove code signature leftovers if any for clean sideloading
+          rm -rf "build/Payload/${PROJECT_NAME}.app/_CodeSignature"
+          (cd build && zip -r -9 "../${IPA_NAME}" Payload)
+          ls -lh "${IPA_NAME}"
+          echo "SHA256:"
+          shasum -a 256 "${IPA_NAME}"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AtelierRAW-unsigned-ipa
+          path: AtelierRAW.ipa
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Attach IPA to GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AtelierRAW.ipa
+          generate_release_notes: true
