@@ -351,23 +351,33 @@ struct ContentView: View {
 
             Spacer()
 
-            // Quick Auto Ultra-HD button
+            // Quick Smart Auto Parfait button
             Button {
-                viewModel.runAutoUltraHD()
+                viewModel.runSmartAutoPerfect()
             } label: {
                 HStack(spacing: 3) {
-                    Image(systemName: "wand.and.sparkles")
+                    Image(systemName: "sparkles")
                         .font(.system(size: 10, weight: .bold))
-                    Text("UHD")
+                    Text("Auto")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                 }
-                .foregroundColor(viewModel.editState.autoUHD.isEnabled ? .white : Theme.aiPurple)
+                .foregroundColor(viewModel.smartAutoReport != nil ? .white : Theme.aiPurple)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 5)
                 .background(
                     Capsule()
-                        .fill(viewModel.editState.autoUHD.isEnabled ? Theme.aiPurple : Theme.aiPurple.opacity(0.16))
+                        .fill(viewModel.smartAutoReport != nil ? Theme.aiPurple : Theme.aiPurple.opacity(0.16))
                 )
+            }
+
+            // Snapshots & Palette sheet button
+            Button {
+                viewModel.showSnapshotsSheet = true
+            } label: {
+                Image(systemName: "paintpalette.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(viewModel.editState.showPaletteBanner ? Theme.rawAmber : Theme.textSecondary)
+                    .frame(width: 26, height: 32)
             }
 
             // Zebra clipping toggle
@@ -395,15 +405,15 @@ struct ContentView: View {
                     .frame(width: 26, height: 32)
             }
 
-            // Split Before / After toggle
+            // Before / After compare mode cycler (Off → Split → Side-by-Side)
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
-                    viewModel.isSplitCompareMode.toggle()
+                    viewModel.cycleCompareMode()
                 }
             } label: {
-                Image(systemName: "square.split.2x1")
+                Image(systemName: viewModel.compareMode == .sideBySide ? "rectangle.split.2x1.fill" : "square.split.2x1")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(viewModel.isSplitCompareMode ? Theme.rawAmber : Theme.textSecondary)
+                    .foregroundColor(viewModel.compareMode != .off ? Theme.rawAmber : Theme.textSecondary)
                     .frame(width: 26, height: 32)
             }
 

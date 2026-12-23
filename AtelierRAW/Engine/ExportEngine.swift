@@ -38,6 +38,7 @@ enum ExportEngine {
         asset: LoadedImageAsset,
         state: EditState,
         foregroundMask: CIImage?,
+        detectedFaces: [CGRect] = [],
         activeLUT: ParsedCubeLUT? = nil,
         doubleExposureImage: CIImage? = nil,
         drawing: PKDrawing,
@@ -45,11 +46,12 @@ enum ExportEngine {
         settings: ExportSettings,
         processor: ImageProcessor
     ) throws -> ExportedFile {
-        // 1. Render full-resolution CoreImage pipeline (including RAW develop + AI + Pro Color + LUT + UHD + upscale)
+        // 1. Render full-resolution CoreImage pipeline (including RAW develop + Portrait + Film + AI + Pro Color + LUT + UHD + upscale)
         var ciImage = processor.buildPipelineImage(
             asset: asset,
             state: state,
             foregroundMask: foregroundMask,
+            detectedFaces: detectedFaces,
             activeLUT: activeLUT,
             doubleExposureImage: doubleExposureImage,
             isPreview: false
@@ -81,12 +83,15 @@ enum ExportEngine {
         let extent = ciImage.extent.integral
         let hasOverlays = (!drawing.strokes.isEmpty && drawingCanvasSize.width > 1) || !state.overlayItems.isEmpty
         let hasFrame = state.frameSettings.isActive
-        let metadata = settings.preserveMetadata ? sanitizedMetadata(from: asset.sourceMetadata) : [:]
+        let hasPalette = settings.includePaletteBanner || state.showPaletteBanner
+        let metadata = settings.preserveMetadata
+            ? sanitizedMetadata(from: asset.sourceMetadata, policy: settings.metadataPolicy)
+            : sanitizedMetadata(from: [:], policy: settings.metadataPolicy)
 
         let outputData: Data
         let finalPixelSize: CGSize
 
-        if settings.format.supports16Bit && settings.bitDepth16 && !hasOverlays && !hasFrame {
+        if settings.format.supports16Bit && settings.bitDepth16 && !hasOverlays && !hasFrame && !hasPalette {
             // Pure 16-bit lossless export straight from CoreImage's float working buffer
             guard let cg16 = processor.context.createCGImage(
                 ciImage,
@@ -110,6 +115,11 @@ enum ExportEngine {
                     drawingCanvasSize: drawingCanvasSize,
                     overlays: state.overlayItems
                 )
+            }
+
+            if hasPalette {
+                let swatches = ColorPaletteEngine.extractPalette(from: baseUI, count: 5)
+                baseUI = ColorPaletteEngine.applyPaletteBanner(to: baseUI, swatches: swatches)
             }
 
             if hasFrame {
