@@ -298,4 +298,67 @@ enum StudioEffectsEngine {
             kCIInputBackgroundImageKey: base
         ]).cropped(to: extent)
     }
+
+    // MARK: - Dehaze (Atmospheric Contrast Recovery)
+
+    static func applyDehaze(to image: CIImage, amount: Double) -> CIImage {
+        let k = max(-1.0, min(1.0, amount))
+        guard abs(k) > 0.005 else { return image }
+        let extent = image.extent
+
+        if k > 0 {
+            // Cut haze: gently deepen black floor, boost local mid-contrast & restore lost chroma
+            let blackLift = max(0.0, min(0.18, k * 0.14))
+            var out = image.applyingFilter("CIToneCurve", parameters: [
+                "inputPoint0": CIVector(x: blackLift * 0.7, y: 0.0),
+                "inputPoint1": CIVector(x: 0.25, y: max(0.08, 0.25 - k * 0.06)),
+                "inputPoint2": CIVector(x: 0.50, y: 0.50 - k * 0.02),
+                "inputPoint3": CIVector(x: 0.75, y: min(0.92, 0.75 + k * 0.03)),
+                "inputPoint4": CIVector(x: 1.0, y: 1.0)
+            ])
+            out = out.applyingFilter("CIColorControls", parameters: [
+                kCIInputContrastKey: 1.0 + k * 0.26,
+                kCIInputSaturationKey: 1.0 + k * 0.22
+            ])
+            out = out.applyingFilter("CIUnsharpMask", parameters: [
+                kCIInputRadiusKey: 14.0,
+                kCIInputIntensityKey: k * 0.24
+            ])
+            return out.cropped(to: extent)
+        } else {
+            // Negative dehaze: add dreamy atmospheric fog / lifted blacks
+            let fog = abs(k)
+            return image.applyingFilter("CIToneCurve", parameters: [
+                "inputPoint0": CIVector(x: 0.0, y: fog * 0.24),
+                "inputPoint1": CIVector(x: 0.25, y: 0.25 + fog * 0.12),
+                "inputPoint2": CIVector(x: 0.50, y: 0.50 + fog * 0.05),
+                "inputPoint3": CIVector(x: 0.75, y: 0.75 + fog * 0.02),
+                "inputPoint4": CIVector(x: 1.0, y: 1.0)
+            ]).applyingFilter("CIColorControls", parameters: [
+                kCIInputContrastKey: max(0.65, 1.0 - fog * 0.24),
+                kCIInputSaturationKey: max(0.65, 1.0 - fog * 0.18)
+            ]).cropped(to: extent)
+        }
+    }
+
+    // MARK: - Movable Subject-Centered Vignette
+
+    static func applyMovableVignette(to image: CIImage, vignette: MovableVignetteState) -> CIImage {
+        guard !vignette.isNeutral else { return image }
+        let extent = image.extent
+        let shortSide = min(extent.width, extent.height)
+        let center = CIVector(
+            x: extent.minX + vignette.centerX * extent.width,
+            y: extent.maxY - vignette.centerY * extent.height
+        )
+        let radius = max(12.0, shortSide * CGFloat(vignette.radius))
+
+        guard let filter = CIFilter(name: "CIVignetteEffect") else { return image }
+        filter.setValue(image, forKey: kCIInputImageKey)
+        filter.setValue(center, forKey: kCIInputCenterKey)
+        filter.setValue(vignette.intensity * 1.35, forKey: kCIInputIntensityKey)
+        filter.setValue(radius, forKey: kCIInputRadiusKey)
+        filter.setValue(vignette.softness, forKey: "inputFalloff")
+        return filter.outputImage?.cropped(to: extent) ?? image
+    }
 }

@@ -125,6 +125,9 @@ struct ContentView: View {
         .sheet(isPresented: $viewModel.showBatchExportSheet) {
             BatchExportSheet(viewModel: viewModel)
         }
+        .sheet(isPresented: $viewModel.showSnapshotsSheet) {
+            SnapshotsPaletteSheet(viewModel: viewModel)
+        }
         .sheet(isPresented: $viewModel.showMetadataSheet) {
             if let doc = viewModel.asset?.document {
                 MetadataSheet(
@@ -280,6 +283,15 @@ struct ContentView: View {
                 }
                 Button { viewModel.showLUTPicker = true } label: {
                     Label("Importer une LUT .cube", systemImage: "cube.transparent")
+                }
+                Button { viewModel.runSmartAutoPerfect() } label: {
+                    Label("Auto Parfait (analyse complète)", systemImage: "sparkles")
+                }
+                Button { viewModel.runAutoUltraHD() } label: {
+                    Label("Auto Ultra-HD 2×", systemImage: "wand.and.sparkles")
+                }
+                Button { viewModel.showSnapshotsSheet = true } label: {
+                    Label("Variantes (Snapshots) & Palette", systemImage: "paintpalette")
                 }
                 Divider()
                 Button { viewModel.copyCurrentLook() } label: {

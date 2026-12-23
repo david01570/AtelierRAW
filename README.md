@@ -1,6 +1,26 @@
-# AtelierRAW v3.0 — Studio photo pro iOS & iPadOS (SwiftUI · RAW · Auto Ultra-HD · Courbes · HSL · Dégradés · Perspective · Batch)
+# AtelierRAW v4.0 — Studio photo pro iOS & iPadOS (SwiftUI · Auto Parfait · IA Portrait · Pellicules · Dehaze · RAW · Ultra-HD)
 
 **AtelierRAW** est une application iOS & iPadOS native en **SwiftUI + CoreImage (Metal RGBA16F) + Vision + PencilKit**, inspirée de l'ergonomie sombre de Lightroom / Photoshop, avec un workflow **GitHub Actions macOS** prêt à générer automatiquement **`AtelierRAW.ipa`** (non signé, installable via AltStore, Sideloadly, SideStore ou TrollStore).
+
+## Nouveautés v4.0
+
+- **Mode « Auto Parfait » (`SmartAutoEngine`)** : analyse réelle de l'histogramme (`p2`/`p10`/`p50`/`p90`/`p98`), gamme dynamique, balance des blancs **grey-world**, saturation et visages Vision → ajuste exposition, HL/Ombres, blancs/noirs, Dehaze, WB, vibrance et portrait avec **rapport clair des corrections**
+- **IA Portrait & Confidentialité (`PortraitAIEngine`)** :
+  - Détection de visages **Apple Vision** (`VNDetectFaceRectanglesRequest`)
+  - **Lissage peau doux**, **Éclairage visage**, **Correction yeux rouges**
+  - **Floutage / Pixellisation auto des visages** (confidentialité avant partage)
+  - **Auto-recadrage intelligent** centré sur les visages (`1:1`, `4:5`, `9:16`, `16:9`)
+- **Dehaze pro, Vignettage déplaçable & 6 Pellicules cultes** :
+  - **Dehaze** (correction du voile atmosphérique + mode brume négatif)
+  - **Vignettage déplaçable** (`CIVignetteEffect` : rayon, douceur, centre X/Y sur le sujet)
+  - **6 simulateurs argentiques** : *Portra 400*, *CineStill 800T*, *Velvia 50*, *Ektachrome*, *Ilford HP5*, *Tri-X 400*
+- **Snapshots, Palette de 5 couleurs & Confidentialité EXIF** :
+  - **Variantes nommées (Snapshots)** pour comparer/basculer entre plusieurs looks
+  - **Palette de 5 couleurs dominantes** (tap pour copier `#HEX` + **bandeau palette** sur le canevas et à l'export)
+  - **Nettoyeur GPS & infos boîtier + Éditeur Auteur / Copyright / Légende** à l'export
+- **Comparaison Côte-à-Côte & 60 fps adaptatif** :
+  - Bouton comparateur cyclique : *Désactivé* → *Curseur scindé* → *Côte-à-Côte*
+  - **Color Cube 3D adaptatif** : **`17³`** pendant le glissement des curseurs (**60 fps fluide**) et **`32³`** au relâchement / export
 
 ## Nouveautés v3.0
 

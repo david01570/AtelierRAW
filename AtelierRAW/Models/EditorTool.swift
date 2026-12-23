@@ -122,6 +122,7 @@ enum LayerSubTool: String, CaseIterable, Identifiable {
 
 enum AIToolTab: String, CaseIterable, Identifiable {
     case enhance
+    case portrait
     case localMask
     case gradients
     case background
@@ -132,7 +133,8 @@ enum AIToolTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .enhance: return "Ultra-HD"
+        case .enhance: return "Auto"
+        case .portrait: return "Portrait"
         case .localMask: return "Masque"
         case .gradients: return "Dégradés"
         case .background: return "Fond"
@@ -144,6 +146,7 @@ enum AIToolTab: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .enhance: return "wand.and.sparkles"
+        case .portrait: return "face.smiling"
         case .localMask: return "person.crop.circle.badge.checkmark"
         case .gradients: return "circle.lefthalf.striped.horizontal"
         case .background: return "person.crop.rectangle.stack"

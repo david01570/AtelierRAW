@@ -129,17 +129,21 @@ struct EditState: Codable, Equatable {
     // MARK: - Detail / Détail
     var sharpness: Double = 0.0           // 0 ... 2.0
     var clarity: Double = 0.0             // -1.0 ... +1.0
+    var dehaze: Double = 0.0              // -1.0 (mist) ... +1.0 (clear)
     var noiseReduction: Double = 0.0      // 0 ... 1.0
 
     // MARK: - Effects / Effets
     var vignette: Double = 0.0            // -1.0 ... +1.0
+    var movableVignette: MovableVignetteState = MovableVignetteState()
     var grain: Double = 0.0               // 0 ... 1.0
     var fade: Double = 0.0                // 0 ... 1.0
     var bloom: Double = 0.0               // 0 ... 1.0
 
-    // MARK: - Preset Filter
+    // MARK: - Preset Filter & Cult Film Stocks (v4.0)
     var selectedPresetID: String = FilterPreset.noneID
     var presetIntensity: Double = 1.0     // 0 ... 1.0
+    var filmStock: FilmStockID = .none
+    var filmStockIntensity: Double = 1.0  // 0 ... 1.0
 
     // MARK: - Geometry / Crop & Transform
     var straightenDegrees: Double = 0.0   // -45 ... +45
@@ -151,10 +155,11 @@ struct EditState: Codable, Equatable {
     // MARK: - Optics, Perspective & Tilt-Shift (v3.0)
     var optics: OpticsState = OpticsState()
 
-    // MARK: - AI, Local Masks, Gradients, Clone Stamp & Lossless Upscale
+    // MARK: - AI, Portrait (v4.0), Local Masks, Gradients, Clone Stamp & Lossless Upscale
     var backgroundMode: BackgroundReplacementMode = .original
     var backgroundBlurRadius: Double = 22.0
     var backgroundColorHex: String = "#1E293B"
+    var portrait: PortraitRetouchState = PortraitRetouchState()
     var subjectMaskAdjustment: LocalMaskAdjustment = LocalMaskAdjustment()
     var backgroundMaskAdjustment: LocalMaskAdjustment = LocalMaskAdjustment()
     var linearGradientMask: LinearGradientMaskState = LinearGradientMaskState()
@@ -166,18 +171,19 @@ struct EditState: Codable, Equatable {
     var upscaleFactor: UpscaleFactor = .none
     var upscaleEdgeRecovery: Double = 0.45 // 0 ... 1.0
 
-    // MARK: - Layers & Gallery Frame
+    // MARK: - Layers, Palette Banner & Gallery Frame
     var overlayItems: [OverlayItem] = []
     var frameSettings: FrameSettings = FrameSettings()
+    var showPaletteBanner: Bool = false
 
     var hasColorOrToneChanges: Bool {
         exposure != 0 || contrast != 0 || highlights != 0 || shadows != 0 ||
         whites != 0 || blacks != 0 || brightness != 0 || gamma != 0 ||
         temperature != 0 || tint != 0 || vibrance != 0 || saturation != 0 ||
-        hue != 0 || blackAndWhite || sharpness != 0 || clarity != 0 ||
-        noiseReduction != 0 || vignette != 0 || grain != 0 || fade != 0 ||
-        bloom != 0 || creativeStudio.halation > 0.005 ||
-        selectedPresetID != FilterPreset.noneID ||
+        hue != 0 || blackAndWhite || sharpness != 0 || clarity != 0 || dehaze != 0 ||
+        noiseReduction != 0 || vignette != 0 || !movableVignette.isNeutral ||
+        grain != 0 || fade != 0 || bloom != 0 || creativeStudio.halation > 0.005 ||
+        selectedPresetID != FilterPreset.noneID || filmStock != .none ||
         !toneCurves.isNeutral || !hslMixer.isNeutral || !colorGrading.isNeutral || activeLUT != nil
     }
 
@@ -215,13 +221,17 @@ struct EditState: Codable, Equatable {
         blackAndWhite = false
         sharpness = 0
         clarity = 0
+        dehaze = 0
         noiseReduction = 0
         vignette = 0
+        movableVignette = MovableVignetteState()
         grain = 0
         fade = 0
         bloom = 0
         selectedPresetID = FilterPreset.noneID
         presetIntensity = 1.0
+        filmStock = .none
+        filmStockIntensity = 1.0
     }
 
     mutating func resetProColor() {

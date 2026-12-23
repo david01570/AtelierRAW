@@ -57,14 +57,18 @@ enum PresetStore {
         look.activeLUT = source.activeLUT
         look.sharpness = source.sharpness
         look.clarity = source.clarity
+        look.dehaze = source.dehaze
         look.noiseReduction = source.noiseReduction
         look.vignette = source.vignette
+        look.movableVignette = source.movableVignette
         look.grain = source.grain
         look.fade = source.fade
         look.bloom = source.bloom
         look.creativeStudio.halation = source.creativeStudio.halation
         look.selectedPresetID = source.selectedPresetID
         look.presetIntensity = source.presetIntensity
+        look.filmStock = source.filmStock
+        look.filmStockIntensity = source.filmStockIntensity
         return look
     }
 }

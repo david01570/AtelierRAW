@@ -248,12 +248,37 @@ enum ExportEngine {
         #endif
     }
 
-    private static func sanitizedMetadata(from source: [String: Any]) -> [String: Any] {
+    private static func sanitizedMetadata(from source: [String: Any], policy: MetadataExportPolicy) -> [String: Any] {
         var copy = source
-        // Remove orientation since CoreImage already baked orientation into pixels
         copy.removeValue(forKey: kCGImagePropertyOrientation as String)
-        if var tiff = copy[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
-            tiff.removeValue(forKey: kCGImagePropertyTIFFOrientation as String)
+
+        if policy.stripGPS {
+            copy.removeValue(forKey: kCGImagePropertyGPSDictionary as String)
+        }
+
+        if policy.stripDeviceDetails {
+            copy.removeValue(forKey: kCGImagePropertyExifAuxDictionary as String)
+            copy.removeValue(forKey: kCGImagePropertyMakerAppleDictionary as String)
+            copy.removeValue(forKey: kCGImagePropertyMakerNikonDictionary as String)
+            copy.removeValue(forKey: kCGImagePropertyMakerCanonDictionary as String)
+            copy.removeValue(forKey: kCGImagePropertyMakerFujiDictionary as String)
+            if var tiff = copy[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+                tiff.removeValue(forKey: kCGImagePropertyTIFFMake as String)
+                tiff.removeValue(forKey: kCGImagePropertyTIFFModel as String)
+                tiff.removeValue(forKey: kCGImagePropertyTIFFSoftware as String)
+                copy[kCGImagePropertyTIFFDictionary as String] = tiff
+            }
+        }
+
+        var tiff = (copy[kCGImagePropertyTIFFDictionary as String] as? [String: Any]) ?? [:]
+        tiff.removeValue(forKey: kCGImagePropertyTIFFOrientation as String)
+        let author = policy.author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let copyright = policy.copyright.trimmingCharacters(in: .whitespacesAndNewlines)
+        let caption = policy.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !author.isEmpty { tiff[kCGImagePropertyTIFFArtist as String] = author }
+        if !copyright.isEmpty { tiff[kCGImagePropertyTIFFCopyright as String] = copyright }
+        if !caption.isEmpty { tiff[kCGImagePropertyTIFFImageDescription as String] = caption }
+        if !tiff.isEmpty {
             copy[kCGImagePropertyTIFFDictionary as String] = tiff
         }
         return copy

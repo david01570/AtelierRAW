@@ -47,7 +47,7 @@ struct WelcomeEmptyView: View {
                         Text("AtelierRAW")
                             .font(.system(size: 30, weight: .bold, design: .rounded))
                             .foregroundColor(Theme.textPrimary)
-                        Text("3.0")
+                        Text("4.0")
                             .font(.system(size: 12, weight: .bold, design: .monospaced))
                             .foregroundColor(Theme.rawAmber)
                             .padding(.horizontal, 7)
@@ -55,7 +55,7 @@ struct WelcomeEmptyView: View {
                             .background(Capsule().fill(Theme.rawAmber.opacity(0.16)))
                     }
 
-                    Text("RAW · Auto Ultra-HD · Courbes & HSL · Dégradés · Perspective · Batch")
+                    Text("Auto Parfait · IA Portrait · Pellicules · Dehaze · RAW · Ultra-HD")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(Theme.textSecondary)
                         .multilineTextAlignment(.center)

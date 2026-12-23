@@ -33,10 +33,12 @@ final class ImageProcessor {
         asset: LoadedImageAsset,
         state: EditState,
         foregroundMask: CIImage?,
+        detectedFaces: [CGRect] = [],
         activeLUT: ParsedCubeLUT? = nil,
         doubleExposureImage: CIImage? = nil,
         proofGradientMask: GradientMaskKind? = nil,
         isPreview: Bool,
+        isInteractive: Bool = false,
         maxPreviewDimension: CGFloat = 1600,
         applyCrop: Bool = true
     ) -> CIImage {
@@ -53,7 +55,7 @@ final class ImageProcessor {
             }
         }
 
-        // 1. Magic Eraser & Clone Stamp (before tone/color so retouched regions grade cohesively)
+        // 1. Magic Eraser & Clone Stamp
         if !state.eraserStrokes.isEmpty {
             image = AIEngine.applyMagicEraser(to: image, strokes: state.eraserStrokes)
             image = normalizeOrigin(image)
@@ -63,19 +65,25 @@ final class ImageProcessor {
             image = normalizeOrigin(image)
         }
 
-        // 2. Local AI Mask Adjustments (Subject vs Background via Vision mask)
+        // 2. Portrait AI (Skin smoothing, face brightening, red-eye, privacy blur)
+        if !state.portrait.isNeutral {
+            image = PortraitAIEngine.applyPortraitRetouch(to: image, faces: detectedFaces, state: state.portrait)
+            image = normalizeOrigin(image)
+        }
+
+        // 3. Local AI Mask Adjustments (Subject vs Background via Vision mask)
         if state.hasLocalMaskChanges, let mask = foregroundMask {
             image = applyLocalMaskAdjustments(to: image, mask: mask, state: state)
             image = normalizeOrigin(image)
         }
 
-        // 3. AI Background replacement / cutout (+ optional studio rim outline & drop shadow)
+        // 4. AI Background replacement / cutout (+ optional studio rim outline & drop shadow)
         if state.backgroundMode != .original, let mask = foregroundMask {
             image = applyBackgroundReplacement(to: image, mask: mask, state: state)
             image = normalizeOrigin(image)
         }
 
-        // 4. Double Exposure secondary image layer
+        // 5. Double Exposure secondary image layer
         if let overlayImg = doubleExposureImage {
             image = StudioEffectsEngine.applyDoubleExposure(
                 base: image,
@@ -86,10 +94,75 @@ final class ImageProcessor {
             image = normalizeOrigin(image)
         }
 
-        // 5. Presets + Light + Color + Detail + Effects
+        // 6. Presets + Light + Color + Detail + Effects
         image = applyColorAndTone(to: image, state: state)
 
-        // 6. Linear & Radial Gradient Masks (Lightroom-style)
+        // 7. Dehaze (atmospheric contrast recovery)
+        if abs(state.dehaze) > 0.005 {
+            image = StudioEffectsEngine.applyDehaze(to: image, amount: state.dehaze)
+            image = normalizeOrigin(image)
+        }
+
+        // 8. Cult Analog Film Stock Emulator (Portra 400, CineStill 800T, Velvia 50, HP5, Tri-X, Ektachrome)
+        var effectiveCurves = state.toneCurves
+        var effectiveGrading = state.colorGrading
+        var extraHalation = state.creativeStudio.halation
+        if let recipe = FilmStockRecipe.recipe(for: state.filmStock), state.filmStockIntensity > 0.01 {
+            let f = max(0.0, min(1.0, state.filmStockIntensity))
+            if abs(recipe.exposure * f) > 0.002 {
+                image = image.applyingFilter("CIExposureAdjust", parameters: [kCIInputEVKey: recipe.exposure * f])
+            }
+            if abs(recipe.temperature * f) > 0.2 || abs(recipe.tint * f) > 0.2 {
+                image = image.applyingFilter("CITemperatureAndTint", parameters: [
+                    "inputNeutral": CIVector(x: 6500, y: 0),
+                    "inputTargetNeutral": CIVector(x: 6500 - recipe.temperature * f * 30.0, y: recipe.tint * f * 1.1)
+                ])
+            }
+            let sat: Double = (recipe.forceBW && f > 0.45) ? 0.0 : max(0.0, 1.0 + recipe.saturation * f)
+            image = image.applyingFilter("CIColorControls", parameters: [
+                kCIInputContrastKey: max(0.25, 1.0 + recipe.contrast * f * 0.6),
+                kCIInputSaturationKey: sat
+            ])
+            if abs(recipe.vibrance * f) > 0.002 && !recipe.forceBW {
+                image = image.applyingFilter("CIVibrance", parameters: ["inputAmount": recipe.vibrance * f])
+            }
+            if recipe.fade * f > 0.005 {
+                let y0 = min(0.24, recipe.fade * f * 0.22)
+                image = image.applyingFilter("CIToneCurve", parameters: [
+                    "inputPoint0": CIVector(x: 0.0, y: y0),
+                    "inputPoint1": CIVector(x: 0.25, y: 0.25 + y0 * 0.35),
+                    "inputPoint2": CIVector(x: 0.50, y: 0.50),
+                    "inputPoint3": CIVector(x: 0.75, y: 0.75),
+                    "inputPoint4": CIVector(x: 1.0, y: 1.0 - y0 * 0.16)
+                ])
+            }
+            if recipe.vignette * f > 0.01 {
+                image = image.applyingFilter("CIVignette", parameters: [
+                    kCIInputIntensityKey: recipe.vignette * f * 1.25,
+                    kCIInputRadiusKey: 1.6
+                ])
+            }
+            if recipe.grain * f > 0.01, let noise = CIFilter(name: "CIRandomGenerator")?.outputImage?.cropped(to: image.extent) {
+                let mono = noise.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0),
+                    "inputGVector": CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0),
+                    "inputBVector": CIVector(x: 0.33, y: 0.33, z: 0.33, w: 0),
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: recipe.grain * f * 0.20),
+                    "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 0)
+                ])
+                image = mono.applyingFilter("CISoftLightBlendMode", parameters: [kCIInputBackgroundImageKey: image]).cropped(to: image.extent)
+            }
+            extraHalation = max(extraHalation, recipe.halation * f)
+            if effectiveGrading.shadows.isNeutral && !recipe.shadowTint.isNeutral {
+                effectiveGrading.shadows = ColorWheelValue(hue: recipe.shadowTint.hue, saturation: recipe.shadowTint.saturation * f)
+            }
+            if effectiveGrading.highlights.isNeutral && !recipe.highlightTint.isNeutral {
+                effectiveGrading.highlights = ColorWheelValue(hue: recipe.highlightTint.hue, saturation: recipe.highlightTint.saturation * f)
+            }
+            _ = effectiveCurves
+        }
+
+        // 9. Linear & Radial Gradient Masks (Lightroom-style)
         if state.linearGradientMask.isActive,
            let mask = StudioEffectsEngine.makeLinearMask(for: state.linearGradientMask, extent: image.extent) {
             let adjusted = applyLocalAdjustment(state.linearGradientMask.adjustment, to: image)
@@ -107,40 +180,48 @@ final class ImageProcessor {
             ]).cropped(to: image.extent)
         }
 
-        // 7. CineStill-style highlight Halation
-        if state.creativeStudio.halation > 0.005 {
-            image = StudioEffectsEngine.applyHalation(to: image, intensity: state.creativeStudio.halation)
+        // 10. CineStill-style highlight Halation
+        if extraHalation > 0.005 {
+            image = StudioEffectsEngine.applyHalation(to: image, intensity: extraHalation)
             image = normalizeOrigin(image)
         }
 
-        // 8. Pro Color 3D LUT (RGB Curves + 8-band HSL + 3-way Color Grading)
-        if !state.toneCurves.isNeutral || !state.hslMixer.isNeutral || !state.colorGrading.isNeutral {
+        // 11. Adaptive 3D Color Cube (17^3 during slider drag for 60fps, 32^3 when idle/export)
+        if !effectiveCurves.isNeutral || !state.hslMixer.isNeutral || !effectiveGrading.isNeutral {
+            let cubeDim = (isPreview && isInteractive) ? 17 : 32
             image = ColorCubeEngine.apply(
                 to: image,
-                curves: state.toneCurves,
+                curves: effectiveCurves,
                 hsl: state.hslMixer,
-                grading: state.colorGrading
+                grading: effectiveGrading,
+                dimension: cubeDim
             )
             image = normalizeOrigin(image)
         }
 
-        // 9. Custom imported .cube 3D LUT
+        // 12. Custom imported .cube 3D LUT
         if let lut = activeLUT, let ref = state.activeLUT {
             image = CubeLUTParser.apply(lut: lut, to: image, intensity: ref.intensity)
             image = normalizeOrigin(image)
         }
 
-        // 10. Optics, Keystone Perspective, Lens Distortion & Tilt-Shift
+        // 13. Movable subject-centered vignette
+        if !state.movableVignette.isNeutral {
+            image = StudioEffectsEngine.applyMovableVignette(to: image, vignette: state.movableVignette)
+            image = normalizeOrigin(image)
+        }
+
+        // 14. Optics, Keystone Perspective, Lens Distortion & Tilt-Shift
         if !state.optics.isNeutral {
             image = StudioEffectsEngine.applyOptics(to: image, optics: state.optics)
             image = normalizeOrigin(image)
         }
 
-        // 11. Geometry (rotation, flip, straighten, optional crop)
+        // 15. Geometry (rotation, flip, straighten, optional crop)
         image = applyGeometry(to: image, state: state, includeCrop: applyCrop)
         image = normalizeOrigin(image)
 
-        // 12. Lossless multi-stage upscaling (2x / 4x)
+        // 16. Lossless multi-stage upscaling (2x / 4x)
         if state.upscaleFactor != .none {
             image = UpscalerEngine.upscale(
                 image,
@@ -151,13 +232,13 @@ final class ImageProcessor {
             image = normalizeOrigin(image)
         }
 
-        // 13. Auto Ultra-HD optimal micro-contrast & optical edge finish
+        // 17. Auto Ultra-HD optimal micro-contrast & optical edge finish
         if state.autoUHD.isEnabled {
             image = OptimalUHDEngine.applyOptimalFinishing(to: image, state: state.autoUHD)
             image = normalizeOrigin(image)
         }
 
-        // 14. Optional Lightroom ruby-red gradient mask proof overlay (preview only)
+        // 18. Optional Lightroom ruby-red gradient mask proof overlay (preview only)
         if isPreview, let proofKind = proofGradientMask {
             let proofMask: CIImage?
             switch proofKind {

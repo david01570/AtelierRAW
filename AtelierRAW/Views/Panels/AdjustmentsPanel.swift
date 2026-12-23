@@ -113,12 +113,20 @@ struct AdjustmentsPanel: View {
     private var detailSliders: some View {
         slider("Netteté luminance", value: $viewModel.editState.sharpness, range: 0...2, precision: 2, scale: 1)
         slider("Clarté (micro-contraste)", value: $viewModel.editState.clarity, range: -1...1)
+        slider("Correction du voile (Dehaze)", value: $viewModel.editState.dehaze, range: -1...1, accent: Theme.rawAmber)
         slider("Réduction bruit", value: $viewModel.editState.noiseReduction, range: 0...1)
     }
 
     @ViewBuilder
     private var effectSliders: some View {
-        slider("Vignettage", value: $viewModel.editState.vignette, range: -1...1)
+        slider("Vignettage classique", value: $viewModel.editState.vignette, range: -1...1)
+        slider("Vignettage déplaçable", value: $viewModel.editState.movableVignette.intensity, range: -1...1, accent: Theme.aiPurple)
+        if !viewModel.editState.movableVignette.isNeutral {
+            slider("Rayon vignettage", value: $viewModel.editState.movableVignette.radius, range: 0.2...1.5, defaultValue: 0.72, accent: Theme.aiPurple)
+            slider("Douceur contour", value: $viewModel.editState.movableVignette.softness, range: 0.1...1.0, defaultValue: 0.65, accent: Theme.aiPurple)
+            slider("Centre X (sujet)", value: $viewModel.editState.movableVignette.centerX, range: 0.0...1.0, defaultValue: 0.5, accent: Theme.aiPurple)
+            slider("Centre Y (sujet)", value: $viewModel.editState.movableVignette.centerY, range: 0.0...1.0, defaultValue: 0.5, accent: Theme.aiPurple)
+        }
         slider("Voile mat (Fade)", value: $viewModel.editState.fade, range: 0...1)
         slider("Grain argentique", value: $viewModel.editState.grain, range: 0...1)
         slider("Halo doux (Bloom)", value: $viewModel.editState.bloom, range: 0...1)

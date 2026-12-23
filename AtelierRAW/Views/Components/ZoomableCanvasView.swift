@@ -24,11 +24,17 @@ struct ZoomableCanvasView: View {
     var body: some View {
         GeometryReader { outer in
             if let displayImage = viewModel.renderedPreviewImage {
+                let withPalette: UIImage = {
+                    if viewModel.editState.showPaletteBanner && !viewModel.extractedPalette.isEmpty && !viewModel.isComparing && viewModel.activeTool != .crop {
+                        return ColorPaletteEngine.applyPaletteBanner(to: displayImage, swatches: viewModel.extractedPalette)
+                    }
+                    return displayImage
+                }()
                 let frameSettings = viewModel.editState.frameSettings
                 let showLiveFrame = frameSettings.isActive && !viewModel.isComparing && viewModel.activeTool != .crop
                 let baseImage: UIImage = {
-                    guard showLiveFrame, let doc = viewModel.asset?.document else { return displayImage }
-                    return RetouchEngine.applyFrame(to: displayImage, settings: frameSettings, document: doc)
+                    guard showLiveFrame, let doc = viewModel.asset?.document else { return withPalette }
+                    return RetouchEngine.applyFrame(to: withPalette, settings: frameSettings, document: doc)
                 }()
                 let fitSize = aspectFitSize(for: baseImage.size, in: outer.size.insetBy(dx: 12, dy: 12))
 
@@ -42,9 +48,11 @@ struct ZoomableCanvasView: View {
                                 .frame(width: fitSize.width, height: fitSize.height)
                         }
 
-                        // Primary image (Before/After split or full)
-                        if viewModel.isSplitCompareMode, let orig = viewModel.originalPreviewImage {
+                        // Primary image (Off / Split / Side-by-Side comparison)
+                        if viewModel.compareMode == .split, let orig = viewModel.originalPreviewImage {
                             splitComparisonView(original: orig, edited: baseImage, size: fitSize)
+                        } else if viewModel.compareMode == .sideBySide, let orig = viewModel.originalPreviewImage {
+                            sideBySideComparisonView(original: orig, edited: baseImage, size: fitSize)
                         } else {
                             let imgToShow = (viewModel.isComparing ? (viewModel.originalPreviewImage ?? displayImage) : baseImage)
                             Image(uiImage: imgToShow)
@@ -294,6 +302,30 @@ struct ZoomableCanvasView: View {
                         viewModel.compareSplit = max(0.05, min(0.95, value.location.x / size.width))
                     }
             )
+        }
+        .frame(width: size.width, height: size.height)
+    }
+
+    @ViewBuilder
+    private func sideBySideComparisonView(original: UIImage, edited: UIImage, size: CGSize) -> some View {
+        HStack(spacing: 4) {
+            ZStack(alignment: .bottomLeading) {
+                Image(uiImage: original)
+                    .resizable()
+                    .scaledToFit()
+                statusPill(text: "AVANT", color: Theme.rawAmber)
+                    .padding(6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            ZStack(alignment: .bottomTrailing) {
+                Image(uiImage: edited)
+                    .resizable()
+                    .scaledToFit()
+                statusPill(text: "APRÈS", color: Theme.accent)
+                    .padding(6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: size.width, height: size.height)
     }

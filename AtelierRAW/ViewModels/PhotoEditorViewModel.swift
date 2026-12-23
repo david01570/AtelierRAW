@@ -48,9 +48,10 @@ final class PhotoEditorViewModel: ObservableObject {
     @Published var showClippingOverlay = false
     @Published var isComparing = false
     @Published var compareSplit: CGFloat = 0.5
-    @Published var isSplitCompareMode = false
+    @Published var compareMode: CompareDisplayMode = .off
     @Published var isFullscreenFocus = false
     @Published var autoSaveEnabled = true
+    @Published var isInteracting = false
 
     @Published var isDrawingActive = false
     @Published var isRetouchBrushActive = false
@@ -59,16 +60,21 @@ final class PhotoEditorViewModel: ObservableObject {
     @Published var isPickingCloneSource = false
     @Published var selectedOverlayID: UUID?
 
-    // MARK: - Double Exposure & Clipboard Look (v3.0)
+    // MARK: - Double Exposure, Clipboard Look, Snapshots & Palette (v3/v4)
     @Published var doubleExposureImage: CIImage?
     @Published var doubleExposureName: String?
     @Published var copiedLookState: EditState?
+    @Published var snapshots: [SnapshotEntry] = []
+    @Published var extractedPalette: [PaletteSwatch] = []
+    @Published var smartAutoReport: SmartAutoReport?
+    @Published var detectedFaceCount: Int = 0
 
     // MARK: - Sheets & Alerts
     @Published var showDocumentPicker = false
     @Published var showLUTPicker = false
     @Published var showExportSheet = false
     @Published var showBatchExportSheet = false
+    @Published var showSnapshotsSheet = false
     @Published var showMetadataSheet = false
     @Published var showAddTextSheet = false
     @Published var showSavePresetAlert = false
@@ -85,6 +91,8 @@ final class PhotoEditorViewModel: ObservableObject {
 
     // MARK: - AI Cache
     private var foregroundMask: CIImage?
+    private var detectedFaces: [CGRect] = []
+    private var didScanFaces = false
     private var renderTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var stateBeforeGesture: EditState?
@@ -233,6 +241,11 @@ final class PhotoEditorViewModel: ObservableObject {
         self.currentProjectID = projectID
         self.drawing = PKDrawing()
         self.foregroundMask = nil
+        self.detectedFaces = []
+        self.didScanFaces = false
+        self.detectedFaceCount = 0
+        self.snapshots.removeAll()
+        self.smartAutoReport = nil
         self.activeLUT = nil
         self.undoStack.removeAll()
         self.redoStack.removeAll()
@@ -361,17 +374,21 @@ final class PhotoEditorViewModel: ObservableObject {
     // MARK: - History & Mutations
 
     func beginInteractiveChange() {
+        isInteracting = true
         if stateBeforeGesture == nil {
             stateBeforeGesture = editState
         }
     }
 
     func endInteractiveChange() {
+        isInteracting = false
         guard let before = stateBeforeGesture else { return }
         stateBeforeGesture = nil
         if before != editState {
             pushUndo(before)
         }
+        // Re-render at full 32^3 precision when gesture completes
+        scheduleRender(immediate: true)
     }
 
     func mutateState(recordHistory: Bool = true, _ update: (inout EditState) -> Void) {
@@ -413,6 +430,7 @@ final class PhotoEditorViewModel: ObservableObject {
         editState = EditState()
         drawing = PKDrawing()
         activeLUT = nil
+        smartAutoReport = nil
         selectedOverlayID = nil
         cloneSourcePoint = nil
         scheduleRender(immediate: true)
@@ -422,6 +440,7 @@ final class PhotoEditorViewModel: ObservableObject {
     func resetAdjustments() {
         pushUndo(editState)
         editState.resetAdjustmentsOnly()
+        smartAutoReport = nil
         scheduleRender(immediate: true)
         showToast("Couleurs & lumière réinitialisées")
     }
@@ -440,8 +459,10 @@ final class PhotoEditorViewModel: ObservableObject {
         guard let asset else { return }
         let stateSnapshot = editState
         let maskSnapshot = foregroundMask
+        let facesSnapshot = detectedFaces
         let lutSnapshot = activeLUT
         let doubleExpSnapshot = doubleExposureImage
+        let interactiveSnapshot = isInteracting
         let proofKind: GradientMaskKind? = (showGradientMaskOverlay && activeTool == .ai && activeAITab == .gradients)
             ? activeGradientKind
             : nil
@@ -456,22 +477,25 @@ final class PhotoEditorViewModel: ObservableObject {
                 if Task.isCancelled { return }
             }
 
-            let output = await Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData, UIImage?) in
+            let output = await Task.detached(priority: .userInitiated) { () -> (UIImage?, HistogramData, UIImage?, [PaletteSwatch]?) in
                 let ci = proc.buildPipelineImage(
                     asset: asset,
                     state: stateSnapshot,
                     foregroundMask: maskSnapshot,
+                    detectedFaces: facesSnapshot,
                     activeLUT: lutSnapshot,
                     doubleExposureImage: doubleExpSnapshot,
                     proofGradientMask: proofKind,
                     isPreview: true,
+                    isInteractive: interactiveSnapshot,
                     maxPreviewDimension: 1400,
                     applyCrop: shouldApplyCrop
                 )
                 let ui = proc.renderUIImage(from: ci)
                 let hist = HistogramEngine.compute(from: ci, context: proc.context)
                 let zebra = (computeClipping && ui != nil) ? RetouchEngine.renderClippingOverlay(from: ui!) : nil
-                return (ui, hist, zebra)
+                let palette = (!interactiveSnapshot && ui != nil) ? ColorPaletteEngine.extractPalette(from: ui!, count: 5) : nil
+                return (ui, hist, zebra, palette)
             }.value
 
             if Task.isCancelled { return }
@@ -480,6 +504,9 @@ final class PhotoEditorViewModel: ObservableObject {
             }
             self.histogram = output.1
             self.clippingOverlayImage = output.2
+            if let pal = output.3 {
+                self.extractedPalette = pal
+            }
         }
     }
 
@@ -785,6 +812,133 @@ final class PhotoEditorViewModel: ObservableObject {
         saveCurrentProject()
     }
 
+    // MARK: - Studio v4.0 Actions (Smart Auto Parfait, Portrait Faces, Smart Crop, Snapshots)
+
+    func runSmartAutoPerfect() {
+        guard let asset else { return }
+        setBusy(true, message: "Analyse intelligente de la photo…")
+        let baseState = EditState()
+        let baseCI = asset.baseCIImage
+        let proc = processor
+
+        Task {
+            let (optimized, report, faces) = await Task.detached(priority: .userInitiated) { () -> (EditState, SmartAutoReport, [CGRect]) in
+                let foundFaces = (try? PortraitAIEngine.detectFaces(in: baseCI, context: proc.context)) ?? []
+                let (state, rep) = SmartAutoEngine.analyzeAndOptimize(image: baseCI, current: baseState, context: proc.context)
+                return (state, rep, foundFaces)
+            }.value
+
+            pushUndo(editState)
+            // Preserve user's crop/geometry/layers/frame while optimizing tone/color/balance
+            var merged = editState
+            merged.exposure = optimized.exposure
+            merged.contrast = optimized.contrast
+            merged.highlights = optimized.highlights
+            merged.shadows = optimized.shadows
+            merged.whites = optimized.whites
+            merged.blacks = optimized.blacks
+            merged.dehaze = optimized.dehaze
+            merged.temperature = optimized.temperature
+            merged.tint = optimized.tint
+            merged.vibrance = optimized.vibrance
+            merged.clarity = optimized.clarity
+            merged.sharpness = optimized.sharpness
+            if !faces.isEmpty {
+                merged.portrait.faceBrighten = max(merged.portrait.faceBrighten, optimized.portrait.faceBrighten)
+                merged.portrait.skinSmoothing = max(merged.portrait.skinSmoothing, optimized.portrait.skinSmoothing)
+            }
+            self.detectedFaces = faces
+            self.detectedFaceCount = faces.count
+            self.didScanFaces = true
+            self.editState = merged
+            self.smartAutoReport = report
+            setBusy(false)
+            scheduleRender(immediate: true)
+            showToast("Auto Parfait · \(report.summaryLine)")
+        }
+    }
+
+    func detectFacesIfNeeded(force: Bool = false) {
+        guard let asset else { return }
+        if didScanFaces && !force { return }
+        setBusy(true, message: "Détection des visages (Vision)…")
+        let baseCI = asset.baseCIImage
+        let proc = processor
+
+        Task {
+            do {
+                let faces = try await Task.detached(priority: .userInitiated) {
+                    try PortraitAIEngine.detectFaces(in: baseCI, context: proc.context)
+                }.value
+                self.detectedFaces = faces
+                self.detectedFaceCount = faces.count
+                self.didScanFaces = true
+                self.scheduleRender(immediate: true)
+                self.showToast(faces.isEmpty ? "Aucun visage détecté" : "\(faces.count) visage(s) détecté(s)")
+            } catch {
+                showError(error.localizedDescription)
+            }
+            setBusy(false)
+        }
+    }
+
+    func applySmartAutoCrop(targetRatio: CGFloat) {
+        guard let asset else { return }
+        let baseCI = asset.baseCIImage
+        let proc = processor
+        setBusy(true, message: "Cadrage intelligent…")
+
+        Task {
+            let faces: [CGRect]
+            if didScanFaces {
+                faces = detectedFaces
+            } else {
+                faces = (try? await Task.detached(priority: .userInitiated) {
+                    try PortraitAIEngine.detectFaces(in: baseCI, context: proc.context)
+                }.value) ?? []
+                self.detectedFaces = faces
+                self.detectedFaceCount = faces.count
+                self.didScanFaces = true
+            }
+            let smartRect = PortraitAIEngine.computeSmartCropRect(
+                imageSize: asset.document.pixelSize,
+                faces: faces,
+                targetAspect: targetRatio
+            )
+            mutateState { $0.cropRect = smartRect }
+            setBusy(false)
+            scheduleRender(immediate: true)
+            showToast(faces.isEmpty ? "Recadrage centré appliqué" : "Recadré sur \(faces.count) visage(s)")
+        }
+    }
+
+    func saveSnapshot(named rawName: String) {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = trimmed.isEmpty ? "Variante \(snapshots.count + 1)" : trimmed
+        let snap = SnapshotEntry(name: name, state: editState)
+        snapshots.insert(snap, at: 0)
+        showToast("Snapshot « \(name) » enregistré")
+    }
+
+    func applySnapshot(_ entry: SnapshotEntry) {
+        pushUndo(editState)
+        editState = entry.state
+        scheduleRender(immediate: true)
+        showToast("Variante « \(entry.name) » chargée")
+    }
+
+    func deleteSnapshot(_ id: UUID) {
+        snapshots.removeAll { $0.id == id }
+    }
+
+    func cycleCompareMode() {
+        switch compareMode {
+        case .off: compareMode = .split
+        case .split: compareMode = .sideBySide
+        case .sideBySide: compareMode = .off
+        }
+    }
+
     // MARK: - Export
 
     func renderExport(settings: ExportSettings) async throws -> ExportedFile {
@@ -793,6 +947,7 @@ final class PhotoEditorViewModel: ObservableObject {
         }
         let state = editState
         let mask = foregroundMask
+        let faces = detectedFaces
         let lut = activeLUT
         let doubleExp = doubleExposureImage
         let currentDrawing = drawing
@@ -804,6 +959,7 @@ final class PhotoEditorViewModel: ObservableObject {
                 asset: asset,
                 state: state,
                 foregroundMask: mask,
+                detectedFaces: faces,
                 activeLUT: lut,
                 doubleExposureImage: doubleExp,
                 drawing: currentDrawing,

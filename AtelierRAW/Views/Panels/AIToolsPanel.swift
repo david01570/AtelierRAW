@@ -40,6 +40,8 @@ struct AIToolsPanel: View {
                 switch viewModel.activeAITab {
                 case .enhance:
                     autoUltraHDSection
+                case .portrait:
+                    portraitSection
                 case .localMask:
                     localMaskSection
                 case .gradients:
@@ -61,25 +63,25 @@ struct AIToolsPanel: View {
         }
     }
 
-    // MARK: - Auto Ultra-HD & Optimal Processing
+    // MARK: - Smart Auto Parfait & Auto Ultra-HD
 
     private var autoUltraHDSection: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 8) {
             Button {
-                viewModel.runAutoUltraHD()
+                viewModel.runSmartAutoPerfect()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "wand.and.sparkles")
-                        .font(.system(size: 15, weight: .bold))
-                    Text(viewModel.editState.autoUHD.isEnabled ? "Ré-optimiser Ultra-HD Auto" : "Activer Auto Ultra-HD Optimal")
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 14, weight: .bold))
+                    Text("Auto Parfait (analyse intelligente)")
                         .font(.system(size: 13, weight: .bold))
                 }
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.vertical, 11)
                 .background(
                     LinearGradient(
-                        colors: [Theme.aiPurple, Theme.accent, Theme.rawAmber],
+                        colors: [Theme.accent, Theme.aiPurple, Theme.rawAmber],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -87,43 +89,161 @@ struct AIToolsPanel: View {
                 .clipShape(RoundedRectangle(cornerRadius: 11))
             }
 
+            if let report = viewModel.smartAutoReport {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.success)
+                    Text(report.summaryLine)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Theme.textPrimary)
+                        .lineLimit(2)
+                    Spacer()
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Theme.surface))
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    viewModel.runAutoUltraHD()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "wand.and.sparkles")
+                        Text(viewModel.editState.autoUHD.isEnabled ? "Ultra-HD actif" : "Auto Ultra-HD 2×")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(viewModel.editState.autoUHD.isEnabled ? Theme.aiPurple : Theme.surfaceElevated))
+                }
+
+                Toggle("2× auto", isOn: $viewModel.editState.autoUHD.boostResolution2x)
+                    .font(.system(size: 11, weight: .semibold))
+                    .tint(Theme.aiPurple)
+                    .fixedSize()
+            }
+
             if viewModel.editState.autoUHD.isEnabled {
                 ProSlider(
                     title: "Intensité optimisation Ultra-HD",
                     value: $viewModel.editState.autoUHD.intensity,
-                    range: 0.1...1.0,
-                    defaultValue: 0.78,
-                    unit: "%",
-                    accent: Theme.aiPurple,
-                    scaleDisplay: 100,
+                    range: 0.1...1.0, defaultValue: 0.78, unit: "%", accent: Theme.aiPurple, scaleDisplay: 100,
                     onEditingBegan: { viewModel.beginInteractiveChange() },
                     onEditingEnded: { viewModel.endInteractiveChange() }
                 )
-                .onChange(of: viewModel.editState.autoUHD.intensity) { _, _ in
-                    viewModel.scheduleRender()
-                }
+                .onChange(of: viewModel.editState.autoUHD.intensity) { _, _ in viewModel.scheduleRender() }
             }
-
-            HStack(spacing: 12) {
-                Toggle("Upscale 2× auto", isOn: $viewModel.editState.autoUHD.boostResolution2x)
-                    .font(.system(size: 11, weight: .semibold))
-                    .tint(Theme.aiPurple)
-
-                Button("Auto classique") {
-                    viewModel.runAutoEnhance()
-                }
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(Theme.accent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(Theme.surface))
-            }
-
-            Text("Enchaîne balance dynamique, débruitage adaptatif, clarté multi-échelles, netteté luminance anti-halo et Upscale 2× sans perte.")
-                .font(.system(size: 10))
-                .foregroundColor(Theme.textMuted)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    // MARK: - Portrait AI, Face Privacy Blur & Smart Auto-Crop
+
+    private var portraitSection: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 9) {
+                HStack(spacing: 8) {
+                    Button {
+                        viewModel.detectFacesIfNeeded(force: true)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "faceid")
+                            Text(viewModel.detectedFaceCount > 0 ? "\(viewModel.detectedFaceCount) visage(s) détecté(s)" : "Détecter les visages")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(viewModel.detectedFaceCount > 0 ? Theme.success : Theme.accent))
+                    }
+
+                    Spacer()
+
+                    Menu {
+                        Button("Carré 1:1 (visages)") { viewModel.applySmartAutoCrop(targetRatio: 1.0) }
+                        Button("Portrait 4:5") { viewModel.applySmartAutoCrop(targetRatio: 4.0 / 5.0) }
+                        Button("Story 9:16") { viewModel.applySmartAutoCrop(targetRatio: 9.0 / 16.0) }
+                        Button("Paysage 16:9") { viewModel.applySmartAutoCrop(targetRatio: 16.0 / 9.0) }
+                    } label: {
+                        Label("Auto-crop", systemImage: "crop")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Theme.rawAmber)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Capsule().fill(Theme.surface))
+                    }
+                }
+
+                ProSlider(
+                    title: "Lissage peau doux",
+                    value: $viewModel.editState.portrait.skinSmoothing,
+                    range: 0...1, accent: Theme.aiPurple,
+                    onEditingBegan: {
+                        viewModel.detectFacesIfNeeded()
+                        viewModel.beginInteractiveChange()
+                    },
+                    onEditingEnded: { viewModel.endInteractiveChange() }
+                )
+
+                ProSlider(
+                    title: "Éclairage visage",
+                    value: $viewModel.editState.portrait.faceBrighten,
+                    range: 0...1, accent: Theme.rawAmber,
+                    onEditingBegan: {
+                        viewModel.detectFacesIfNeeded()
+                        viewModel.beginInteractiveChange()
+                    },
+                    onEditingEnded: { viewModel.endInteractiveChange() }
+                )
+
+                Toggle("Correction yeux rouges", isOn: Binding(
+                    get: { viewModel.editState.portrait.redEyeCorrection },
+                    set: { val in viewModel.mutateState { $0.portrait.redEyeCorrection = val } }
+                ))
+                .font(.system(size: 12, weight: .medium))
+                .tint(Theme.accent)
+
+                Toggle("Flouter les visages (Confidentialité)", isOn: Binding(
+                    get: { viewModel.editState.portrait.privacyBlurFaces },
+                    set: { val in
+                        viewModel.detectFacesIfNeeded()
+                        viewModel.mutateState { $0.portrait.privacyBlurFaces = val }
+                    }
+                ))
+                .font(.system(size: 12, weight: .semibold))
+                .tint(Theme.danger)
+
+                if viewModel.editState.portrait.privacyBlurFaces {
+                    HStack(spacing: 8) {
+                        ForEach(FacePrivacyBlurStyle.allCases) { style in
+                            let selected = viewModel.editState.portrait.privacyBlurStyle == style
+                            Button {
+                                viewModel.mutateState { $0.portrait.privacyBlurStyle = style }
+                            } label: {
+                                Text(style.title)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(selected ? .white : Theme.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(Capsule().fill(selected ? Theme.danger : Theme.surface))
+                            }
+                        }
+                    }
+
+                    ProSlider(
+                        title: "Intensité du masquage",
+                        value: $viewModel.editState.portrait.privacyBlurStrength,
+                        range: 0.15...1.0, defaultValue: 0.65, unit: "%", accent: Theme.danger, scaleDisplay: 100,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+                }
+            }
+        }
+        .frame(maxHeight: 155)
+        .onChange(of: viewModel.editState.portrait) { _, _ in viewModel.scheduleRender() }
     }
 
     // MARK: - Local AI Mask (Subject vs Background)

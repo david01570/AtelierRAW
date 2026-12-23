@@ -92,5 +92,7 @@ struct ExportSettings: Equatable {
     var tiffCompression: TIFFCompression = .lzw
     var colorSpace: ExportColorSpace = .displayP3
     var preserveMetadata: Bool = true
+    var metadataPolicy: MetadataExportPolicy = MetadataExportPolicy()
+    var includePaletteBanner: Bool = false
     var maxLongEdge: Int = 0            // 0 = native/upscaled full resolution
 }

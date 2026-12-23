@@ -12,14 +12,17 @@ enum ColorCubeEngine {
         to image: CIImage,
         curves: ToneCurvesState,
         hsl: HSLColorMixer,
-        grading: ColorGradingState
+        grading: ColorGradingState,
+        dimension: Int = cubeSize
     ) -> CIImage {
         let needsCurves = !curves.isNeutral
         let needsHSL = !hsl.isNeutral
         let needsGrading = !grading.isNeutral
         guard needsCurves || needsHSL || needsGrading else { return image }
 
+        let dim = max(11, min(32, dimension))
         let cubeData = generateCubeData(
+            dimension: dim,
             curves: curves,
             hsl: hsl,
             grading: grading,
@@ -31,7 +34,7 @@ enum ColorCubeEngine {
         guard let filter = CIFilter(name: "CIColorCubeWithColorSpace") else { return image }
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         filter.setValue(image, forKey: kCIInputImageKey)
-        filter.setValue(cubeSize, forKey: "inputCubeDimension")
+        filter.setValue(dim, forKey: "inputCubeDimension")
         filter.setValue(cubeData, forKey: "inputCubeData")
         filter.setValue(colorSpace, forKey: "inputColorSpace")
 
@@ -39,6 +42,7 @@ enum ColorCubeEngine {
     }
 
     private static func generateCubeData(
+        dimension n: Int,
         curves: ToneCurvesState,
         hsl: HSLColorMixer,
         grading: ColorGradingState,
@@ -46,7 +50,6 @@ enum ColorCubeEngine {
         applyHSL: Bool,
         applyGrading: Bool
     ) -> Data {
-        let n = cubeSize
         let denom = Double(n - 1)
         var table = [Float](repeating: 1.0, count: n * n * n * 4)
 

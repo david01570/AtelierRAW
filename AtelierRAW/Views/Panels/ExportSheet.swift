@@ -102,6 +102,32 @@ struct ExportSheet: View {
                     Toggle("Conserver métadonnées EXIF", isOn: $settings.preserveMetadata)
                         .tint(Theme.accent)
                         .listRowBackground(Theme.surface)
+
+                    Toggle("Ajouter bandeau Palette (5 couleurs)", isOn: $settings.includePaletteBanner)
+                        .tint(Theme.aiPurple)
+                        .listRowBackground(Theme.surface)
+                }
+
+                Section("Confidentialité & Copyright EXIF") {
+                    Toggle("Supprimer la position GPS", isOn: $settings.metadataPolicy.stripGPS)
+                        .tint(Theme.success)
+                        .listRowBackground(Theme.surface)
+
+                    Toggle("Masquer boîtier / infos fabricant", isOn: $settings.metadataPolicy.stripDeviceDetails)
+                        .tint(Theme.rawAmber)
+                        .listRowBackground(Theme.surface)
+
+                    TextField("Auteur (ex. David)", text: $settings.metadataPolicy.author)
+                        .foregroundColor(Theme.textPrimary)
+                        .listRowBackground(Theme.surface)
+
+                    TextField("Copyright (ex. © 2026)", text: $settings.metadataPolicy.copyright)
+                        .foregroundColor(Theme.textPrimary)
+                        .listRowBackground(Theme.surface)
+
+                    TextField("Légende / Description", text: $settings.metadataPolicy.caption)
+                        .foregroundColor(Theme.textPrimary)
+                        .listRowBackground(Theme.surface)
                 }
 
                 Section("Sortie prévue") {
