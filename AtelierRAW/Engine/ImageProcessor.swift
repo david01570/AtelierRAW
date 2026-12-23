@@ -34,6 +34,8 @@ final class ImageProcessor {
         state: EditState,
         foregroundMask: CIImage?,
         activeLUT: ParsedCubeLUT? = nil,
+        doubleExposureImage: CIImage? = nil,
+        proofGradientMask: GradientMaskKind? = nil,
         isPreview: Bool,
         maxPreviewDimension: CGFloat = 1600,
         applyCrop: Bool = true
@@ -67,16 +69,51 @@ final class ImageProcessor {
             image = normalizeOrigin(image)
         }
 
-        // 3. AI Background replacement / cutout
+        // 3. AI Background replacement / cutout (+ optional studio rim outline & drop shadow)
         if state.backgroundMode != .original, let mask = foregroundMask {
             image = applyBackgroundReplacement(to: image, mask: mask, state: state)
             image = normalizeOrigin(image)
         }
 
-        // 4. Presets + Light + Color + Detail + Effects
+        // 4. Double Exposure secondary image layer
+        if let overlayImg = doubleExposureImage {
+            image = StudioEffectsEngine.applyDoubleExposure(
+                base: image,
+                overlay: overlayImg,
+                opacity: state.creativeStudio.doubleExposureOpacity,
+                blendMode: state.creativeStudio.doubleExposureBlendMode
+            )
+            image = normalizeOrigin(image)
+        }
+
+        // 5. Presets + Light + Color + Detail + Effects
         image = applyColorAndTone(to: image, state: state)
 
-        // 5. Pro Color 3D LUT (RGB Curves + 8-band HSL + 3-way Color Grading)
+        // 6. Linear & Radial Gradient Masks (Lightroom-style)
+        if state.linearGradientMask.isActive,
+           let mask = StudioEffectsEngine.makeLinearMask(for: state.linearGradientMask, extent: image.extent) {
+            let adjusted = applyLocalAdjustment(state.linearGradientMask.adjustment, to: image)
+            image = adjusted.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: image,
+                kCIInputMaskImageKey: mask
+            ]).cropped(to: image.extent)
+        }
+        if state.radialGradientMask.isActive,
+           let mask = StudioEffectsEngine.makeRadialMask(for: state.radialGradientMask, extent: image.extent) {
+            let adjusted = applyLocalAdjustment(state.radialGradientMask.adjustment, to: image)
+            image = adjusted.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputBackgroundImageKey: image,
+                kCIInputMaskImageKey: mask
+            ]).cropped(to: image.extent)
+        }
+
+        // 7. CineStill-style highlight Halation
+        if state.creativeStudio.halation > 0.005 {
+            image = StudioEffectsEngine.applyHalation(to: image, intensity: state.creativeStudio.halation)
+            image = normalizeOrigin(image)
+        }
+
+        // 8. Pro Color 3D LUT (RGB Curves + 8-band HSL + 3-way Color Grading)
         if !state.toneCurves.isNeutral || !state.hslMixer.isNeutral || !state.colorGrading.isNeutral {
             image = ColorCubeEngine.apply(
                 to: image,
@@ -87,17 +124,23 @@ final class ImageProcessor {
             image = normalizeOrigin(image)
         }
 
-        // 6. Custom imported .cube 3D LUT
+        // 9. Custom imported .cube 3D LUT
         if let lut = activeLUT, let ref = state.activeLUT {
             image = CubeLUTParser.apply(lut: lut, to: image, intensity: ref.intensity)
             image = normalizeOrigin(image)
         }
 
-        // 7. Geometry (rotation, flip, straighten, optional crop)
+        // 10. Optics, Keystone Perspective, Lens Distortion & Tilt-Shift
+        if !state.optics.isNeutral {
+            image = StudioEffectsEngine.applyOptics(to: image, optics: state.optics)
+            image = normalizeOrigin(image)
+        }
+
+        // 11. Geometry (rotation, flip, straighten, optional crop)
         image = applyGeometry(to: image, state: state, includeCrop: applyCrop)
         image = normalizeOrigin(image)
 
-        // 8. Lossless multi-stage upscaling (2x / 4x)
+        // 12. Lossless multi-stage upscaling (2x / 4x)
         if state.upscaleFactor != .none {
             image = UpscalerEngine.upscale(
                 image,
@@ -106,6 +149,26 @@ final class ImageProcessor {
                 isPreview: isPreview
             )
             image = normalizeOrigin(image)
+        }
+
+        // 13. Auto Ultra-HD optimal micro-contrast & optical edge finish
+        if state.autoUHD.isEnabled {
+            image = OptimalUHDEngine.applyOptimalFinishing(to: image, state: state.autoUHD)
+            image = normalizeOrigin(image)
+        }
+
+        // 14. Optional Lightroom ruby-red gradient mask proof overlay (preview only)
+        if isPreview, let proofKind = proofGradientMask {
+            let proofMask: CIImage?
+            switch proofKind {
+            case .linear:
+                proofMask = StudioEffectsEngine.makeLinearMask(for: state.linearGradientMask, extent: image.extent)
+            case .radial:
+                proofMask = StudioEffectsEngine.makeRadialMask(for: state.radialGradientMask, extent: image.extent)
+            }
+            if let proofMask {
+                image = StudioEffectsEngine.applyMaskProofOverlay(to: image, mask: proofMask)
+            }
         }
 
         return image

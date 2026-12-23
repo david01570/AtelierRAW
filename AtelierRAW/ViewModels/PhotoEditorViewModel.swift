@@ -40,6 +40,8 @@ final class PhotoEditorViewModel: ObservableObject {
     @Published var activeAITab: AIToolTab = .enhance
     @Published var activeLayerTab: LayerSubTool = .draw
     @Published var activeLocalMaskTarget: LocalMaskTarget = .subject
+    @Published var activeGradientKind: GradientMaskKind = .linear
+    @Published var showGradientMaskOverlay = false
     @Published var activeRetouchMode: RetouchSubMode = .eraser
 
     @Published var showHistogram = true
@@ -47,6 +49,8 @@ final class PhotoEditorViewModel: ObservableObject {
     @Published var isComparing = false
     @Published var compareSplit: CGFloat = 0.5
     @Published var isSplitCompareMode = false
+    @Published var isFullscreenFocus = false
+    @Published var autoSaveEnabled = true
 
     @Published var isDrawingActive = false
     @Published var isRetouchBrushActive = false
@@ -55,10 +59,16 @@ final class PhotoEditorViewModel: ObservableObject {
     @Published var isPickingCloneSource = false
     @Published var selectedOverlayID: UUID?
 
+    // MARK: - Double Exposure & Clipboard Look (v3.0)
+    @Published var doubleExposureImage: CIImage?
+    @Published var doubleExposureName: String?
+    @Published var copiedLookState: EditState?
+
     // MARK: - Sheets & Alerts
     @Published var showDocumentPicker = false
     @Published var showLUTPicker = false
     @Published var showExportSheet = false
+    @Published var showBatchExportSheet = false
     @Published var showMetadataSheet = false
     @Published var showAddTextSheet = false
     @Published var showSavePresetAlert = false
@@ -431,6 +441,10 @@ final class PhotoEditorViewModel: ObservableObject {
         let stateSnapshot = editState
         let maskSnapshot = foregroundMask
         let lutSnapshot = activeLUT
+        let doubleExpSnapshot = doubleExposureImage
+        let proofKind: GradientMaskKind? = (showGradientMaskOverlay && activeTool == .ai && activeAITab == .gradients)
+            ? activeGradientKind
+            : nil
         let shouldApplyCrop = (activeTool != .crop)
         let computeClipping = showClippingOverlay
         let proc = processor
@@ -448,6 +462,8 @@ final class PhotoEditorViewModel: ObservableObject {
                     state: stateSnapshot,
                     foregroundMask: maskSnapshot,
                     activeLUT: lutSnapshot,
+                    doubleExposureImage: doubleExpSnapshot,
+                    proofGradientMask: proofKind,
                     isPreview: true,
                     maxPreviewDimension: 1400,
                     applyCrop: shouldApplyCrop
@@ -637,6 +653,138 @@ final class PhotoEditorViewModel: ObservableObject {
         showToast("Dessin effacé")
     }
 
+    // MARK: - Studio v3.0 Actions (Auto Ultra-HD, Horizon AI, Copy/Paste, Double Exposure)
+
+    func runAutoUltraHD() {
+        guard let asset else { return }
+        setBusy(true, message: "Traitement Auto Ultra-HD optimal…")
+        let current = editState
+        let mask = foregroundMask
+        let lut = activeLUT
+        let doubleExp = doubleExposureImage
+        let proc = processor
+
+        Task {
+            let optimized = await Task.detached(priority: .userInitiated) { () -> EditState in
+                let preview = proc.buildPipelineImage(
+                    asset: asset,
+                    state: current,
+                    foregroundMask: mask,
+                    activeLUT: lut,
+                    doubleExposureImage: doubleExp,
+                    isPreview: true,
+                    maxPreviewDimension: 720
+                )
+                return OptimalUHDEngine.computeOptimalState(for: preview, current: current, intensity: current.autoUHD.intensity)
+            }.value
+
+            pushUndo(editState)
+            editState = optimized
+            setBusy(false)
+            scheduleRender(immediate: true)
+            showToast("Mode Auto Ultra-HD optimal activé")
+        }
+    }
+
+    func autoStraightenHorizon() {
+        guard let asset else { return }
+        setBusy(true, message: "Détection horizon (Vision IA)…")
+        let baseCI = asset.baseCIImage
+        let proc = processor
+
+        Task {
+            do {
+                let angle = try await Task.detached(priority: .userInitiated) {
+                    try AIEngine.detectHorizonAngleDegrees(for: baseCI, context: proc.context)
+                }.value
+                if abs(angle) < 0.08 {
+                    showToast("Horizon déjà droit ✓")
+                } else {
+                    mutateState { $0.straightenDegrees = angle }
+                    showToast(String(format: "Horizon redressé (%+.1f°)", angle))
+                }
+            } catch {
+                showError(error.localizedDescription)
+            }
+            setBusy(false)
+        }
+    }
+
+    func copyCurrentLook() {
+        copiedLookState = PresetStore.sanitizedLook(from: editState)
+        showToast("Réglages copiés dans le presse-papiers")
+    }
+
+    func pasteCopiedLook() {
+        guard let look = copiedLookState else {
+            showToast("Aucun réglage copié")
+            return
+        }
+        mutateState { state in
+            state.exposure = look.exposure
+            state.contrast = look.contrast
+            state.highlights = look.highlights
+            state.shadows = look.shadows
+            state.whites = look.whites
+            state.blacks = look.blacks
+            state.brightness = look.brightness
+            state.gamma = look.gamma
+            state.temperature = look.temperature
+            state.tint = look.tint
+            state.vibrance = look.vibrance
+            state.saturation = look.saturation
+            state.hue = look.hue
+            state.blackAndWhite = look.blackAndWhite
+            state.toneCurves = look.toneCurves
+            state.hslMixer = look.hslMixer
+            state.colorGrading = look.colorGrading
+            state.sharpness = look.sharpness
+            state.clarity = look.clarity
+            state.noiseReduction = look.noiseReduction
+            state.vignette = look.vignette
+            state.grain = look.grain
+            state.fade = look.fade
+            state.bloom = look.bloom
+            state.creativeStudio.halation = look.creativeStudio.halation
+            state.selectedPresetID = look.selectedPresetID
+            state.presetIntensity = look.presetIntensity
+        }
+        showToast("Réglages collés")
+    }
+
+    func loadDoubleExposure(from item: PhotosPickerItem?) {
+        guard let item else { return }
+        setBusy(true, message: "Chargement 2e photo…")
+        Task {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let ui = UIImage(data: data),
+                      let ci = CIImage(image: ui) else {
+                    throw RawLoaderError.unreadableImage
+                }
+                self.doubleExposureImage = ci
+                self.doubleExposureName = "Calque photo"
+                self.scheduleRender(immediate: true)
+                self.showToast("Double exposition ajoutée")
+            } catch {
+                showError(error.localizedDescription)
+            }
+            setBusy(false)
+        }
+    }
+
+    func clearDoubleExposure() {
+        doubleExposureImage = nil
+        doubleExposureName = nil
+        scheduleRender(immediate: true)
+        showToast("2e photo retirée")
+    }
+
+    func autoSaveIfNeeded() {
+        guard autoSaveEnabled, asset != nil, editState.isModified else { return }
+        saveCurrentProject()
+    }
+
     // MARK: - Export
 
     func renderExport(settings: ExportSettings) async throws -> ExportedFile {
@@ -646,22 +794,26 @@ final class PhotoEditorViewModel: ObservableObject {
         let state = editState
         let mask = foregroundMask
         let lut = activeLUT
+        let doubleExp = doubleExposureImage
         let currentDrawing = drawing
         let canvasSize = drawingCanvasSize
         let proc = processor
 
-        return try await Task.detached(priority: .userInitiated) {
+        let file = try await Task.detached(priority: .userInitiated) {
             try ExportEngine.export(
                 asset: asset,
                 state: state,
                 foregroundMask: mask,
                 activeLUT: lut,
+                doubleExposureImage: doubleExp,
                 drawing: currentDrawing,
                 drawingCanvasSize: canvasSize,
                 settings: settings,
                 processor: proc
             )
         }.value
+        autoSaveIfNeeded()
+        return file
     }
 
     func saveFileToPhotos(_ exported: ExportedFile) async throws {

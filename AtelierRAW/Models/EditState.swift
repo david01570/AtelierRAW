@@ -148,14 +148,21 @@ struct EditState: Codable, Equatable {
     var flipVertical: Bool = false
     var cropRect: NormalizedCropRect = .full
 
-    // MARK: - AI, Local Masks, Clone Stamp & Lossless Upscale
+    // MARK: - Optics, Perspective & Tilt-Shift (v3.0)
+    var optics: OpticsState = OpticsState()
+
+    // MARK: - AI, Local Masks, Gradients, Clone Stamp & Lossless Upscale
     var backgroundMode: BackgroundReplacementMode = .original
     var backgroundBlurRadius: Double = 22.0
     var backgroundColorHex: String = "#1E293B"
     var subjectMaskAdjustment: LocalMaskAdjustment = LocalMaskAdjustment()
     var backgroundMaskAdjustment: LocalMaskAdjustment = LocalMaskAdjustment()
+    var linearGradientMask: LinearGradientMaskState = LinearGradientMaskState()
+    var radialGradientMask: RadialGradientMaskState = RadialGradientMaskState()
     var eraserStrokes: [EraserStroke] = []
     var cloneStrokes: [CloneStampStroke] = []
+    var autoUHD: AutoUHDState = AutoUHDState()
+    var creativeStudio: CreativeStudioState = CreativeStudioState()
     var upscaleFactor: UpscaleFactor = .none
     var upscaleEdgeRecovery: Double = 0.45 // 0 ... 1.0
 
@@ -169,7 +176,8 @@ struct EditState: Codable, Equatable {
         temperature != 0 || tint != 0 || vibrance != 0 || saturation != 0 ||
         hue != 0 || blackAndWhite || sharpness != 0 || clarity != 0 ||
         noiseReduction != 0 || vignette != 0 || grain != 0 || fade != 0 ||
-        bloom != 0 || selectedPresetID != FilterPreset.noneID ||
+        bloom != 0 || creativeStudio.halation > 0.005 ||
+        selectedPresetID != FilterPreset.noneID ||
         !toneCurves.isNeutral || !hslMixer.isNeutral || !colorGrading.isNeutral || activeLUT != nil
     }
 
@@ -183,7 +191,7 @@ struct EditState: Codable, Equatable {
 
     var hasGeometryChanges: Bool {
         abs(straightenDegrees) > 0.01 || quarterTurns != 0 ||
-        flipHorizontal || flipVertical || !cropRect.isFull
+        flipHorizontal || flipVertical || !cropRect.isFull || !optics.isNeutral
     }
 
     var isModified: Bool {
@@ -229,5 +237,6 @@ struct EditState: Codable, Equatable {
         flipHorizontal = false
         flipVertical = false
         cropRect = .full
+        optics = OpticsState()
     }
 }

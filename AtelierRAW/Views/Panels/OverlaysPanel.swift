@@ -1,7 +1,9 @@
 import SwiftUI
+import PhotosUI
 
 struct OverlaysPanel: View {
     @ObservedObject var viewModel: PhotoEditorViewModel
+    @State private var doubleExpPickerItem: PhotosPickerItem?
 
     private var selectedOverlayIndex: Int? {
         guard let id = viewModel.selectedOverlayID else { return nil }
@@ -11,32 +13,34 @@ struct OverlaysPanel: View {
     var body: some View {
         VStack(spacing: 10) {
             // Sub-tab bar
-            HStack(spacing: 6) {
-                ForEach(LayerSubTool.allCases) { tab in
-                    let isSelected = viewModel.activeLayerTab == tab
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.16)) {
-                            viewModel.activeLayerTab = tab
-                            viewModel.isDrawingActive = (tab == .draw)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(LayerSubTool.allCases) { tab in
+                        let isSelected = viewModel.activeLayerTab == tab
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                viewModel.activeLayerTab = tab
+                                viewModel.isDrawingActive = (tab == .draw)
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: tab.systemImage)
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(tab.title)
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundColor(isSelected ? .white : Theme.textSecondary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? Theme.accent : Theme.surface)
+                            )
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: tab.systemImage)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(tab.title)
-                                .font(.system(size: 11, weight: .semibold))
-                        }
-                        .foregroundColor(isSelected ? .white : Theme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? Theme.accent : Theme.surface)
-                        )
                     }
                 }
+                .padding(.horizontal, 14)
             }
-            .padding(.horizontal, 14)
 
             Group {
                 switch viewModel.activeLayerTab {
@@ -46,6 +50,8 @@ struct OverlaysPanel: View {
                     textSection
                 case .stickers:
                     stickersSection
+                case .doubleExp:
+                    doubleExposureSection
                 case .frame:
                     frameSection
                 }
@@ -53,9 +59,77 @@ struct OverlaysPanel: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
         }
+        .onChange(of: doubleExpPickerItem) { _, newItem in
+            viewModel.loadDoubleExposure(from: newItem)
+            doubleExpPickerItem = nil
+        }
         .onDisappear {
             viewModel.isDrawingActive = false
         }
+    }
+
+    private var doubleExposureSection: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $doubleExpPickerItem, matching: .images, photoLibrary: .shared()) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "photo.badge.plus")
+                        Text(viewModel.doubleExposureImage == nil ? "Choisir une 2e photo…" : "Remplacer 2e photo")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent))
+                }
+
+                if viewModel.doubleExposureImage != nil {
+                    Button {
+                        viewModel.clearDoubleExposure()
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Theme.danger)
+                            .padding(10)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Theme.surface))
+                    }
+                }
+            }
+
+            if viewModel.doubleExposureImage != nil {
+                ProSlider(
+                    title: "Opacité Double Exposition",
+                    value: $viewModel.editState.creativeStudio.doubleExposureOpacity,
+                    range: 0...1, defaultValue: 0.55, unit: "%", accent: Theme.aiPurple, scaleDisplay: 100,
+                    onEditingBegan: { viewModel.beginInteractiveChange() },
+                    onEditingEnded: { viewModel.endInteractiveChange() }
+                )
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(OverlayBlendMode.allCases) { mode in
+                            let selected = viewModel.editState.creativeStudio.doubleExposureBlendMode == mode
+                            Button {
+                                viewModel.mutateState { $0.creativeStudio.doubleExposureBlendMode = mode }
+                            } label: {
+                                Text(mode.title)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(selected ? .white : Theme.textSecondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule().fill(selected ? Theme.aiPurple : Theme.surface))
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("Fusionne une 2e photo (texture, nuages, portrait, bokeh lumineux) en mode Écran, Produit ou Incrustation.")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.textMuted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .onChange(of: viewModel.editState.creativeStudio) { _, _ in viewModel.scheduleRender() }
     }
 
     private var drawSection: some View {

@@ -39,17 +39,19 @@ enum ExportEngine {
         state: EditState,
         foregroundMask: CIImage?,
         activeLUT: ParsedCubeLUT? = nil,
+        doubleExposureImage: CIImage? = nil,
         drawing: PKDrawing,
         drawingCanvasSize: CGSize,
         settings: ExportSettings,
         processor: ImageProcessor
     ) throws -> ExportedFile {
-        // 1. Render full-resolution CoreImage pipeline (including RAW develop + AI + Pro Color + LUT + upscale)
+        // 1. Render full-resolution CoreImage pipeline (including RAW develop + AI + Pro Color + LUT + UHD + upscale)
         var ciImage = processor.buildPipelineImage(
             asset: asset,
             state: state,
             foregroundMask: foregroundMask,
             activeLUT: activeLUT,
+            doubleExposureImage: doubleExposureImage,
             isPreview: false
         )
 

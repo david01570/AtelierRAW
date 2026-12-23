@@ -1,6 +1,25 @@
-# AtelierRAW v2.0 — Éditeur photo pro iOS (SwiftUI · RAW · Courbes RVB · HSL · LUT `.cube` · IA · Upscale 4×)
+# AtelierRAW v3.0 — Studio photo pro iOS & iPadOS (SwiftUI · RAW · Auto Ultra-HD · Courbes · HSL · Dégradés · Perspective · Batch)
 
 **AtelierRAW** est une application iOS & iPadOS native en **SwiftUI + CoreImage (Metal RGBA16F) + Vision + PencilKit**, inspirée de l'ergonomie sombre de Lightroom / Photoshop, avec un workflow **GitHub Actions macOS** prêt à générer automatiquement **`AtelierRAW.ipa`** (non signé, installable via AltStore, Sideloadly, SideStore ou TrollStore).
+
+## Nouveautés v3.0
+
+- **Mode Auto Ultra-HD & Traitement Optimal (`OptimalUHDEngine`)** : bouton rapide **`UHD`** en haut + carte dédiée dans *IA & 4×* (balance dynamique, débruitage adaptatif, clarté multi-échelles, netteté luminance anti-halo et Upscale 2× sans perte automatique jusqu'à `8192 px`)
+- **Masques Dégradé Linéaire & Radial** (façon Lightroom) : poignées interactives directement sur la photo, douceur (*Feather*), inversion et **aperçu masque rouge rubis**
+- **Optique, Perspective & Tilt-Shift** :
+  - **Redressement auto d'horizon** par **Apple Vision** (`VNDetectHorizonRequest`)
+  - **Perspective verticale / horizontale (Keystone)** + **Distorsion optique**
+  - **Tilt-Shift** (flou maquette / bokeh directionnel via `CIMaskedVariableBlur`)
+- **Studio Créatif & Double Exposition** :
+  - **Halation cinéma (CineStill 800T)** autour des hautes lumières
+  - **Contour studio (sticker)** + **Ombre portée** autour du sujet détouré IA
+  - **Double exposition** (importer une 2e photo en calque avec opacité & modes de fusion)
+- **Productivité & Confort** :
+  - **Export par lot (Batch Export)** jusqu'à 20 photos avec look/LUT/cadre/Auto-UHD
+  - **Copier / Coller les réglages** entre photos
+  - **Prévisualisation live du cadre & filigrane** directement sur le canevas
+  - **Mode Plein Écran (Focus)** + **Auto-sauvegarde**
+  - **Raccourcis clavier iPad** (`⌘Z`, `⌘⇧Z`, `⌘S`, `⌘E`, `⌘F`, `⌘U`, `Espace` Avant/Après)
 
 ## Nouveautés v2.0
 

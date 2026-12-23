@@ -122,6 +122,7 @@ struct AdjustmentsPanel: View {
         slider("Voile mat (Fade)", value: $viewModel.editState.fade, range: 0...1)
         slider("Grain argentique", value: $viewModel.editState.grain, range: 0...1)
         slider("Halo doux (Bloom)", value: $viewModel.editState.bloom, range: 0...1)
+        slider("Halation cinéma (800T)", value: $viewModel.editState.creativeStudio.halation, range: 0...1, accent: Color.orange)
     }
 
     @ViewBuilder

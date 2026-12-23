@@ -19,6 +19,27 @@ enum AIEngineError: LocalizedError {
 
 /// On-device Apple Vision & CoreImage AI processing (100% offline, private).
 enum AIEngine {
+    // MARK: - Auto Horizon Detection (Vision)
+
+    /// Detects the dominant horizon tilt angle in degrees (clamped to -45°...+45°).
+    static func detectHorizonAngleDegrees(for ciImage: CIImage, context: CIContext) throws -> Double {
+        let extent = ciImage.extent
+        guard !extent.isEmpty else { throw AIEngineError.maskGenerationFailed }
+        let normalized = ciImage.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+        guard let cgImage = context.createCGImage(normalized, from: normalized.extent) else {
+            throw AIEngineError.maskGenerationFailed
+        }
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        let request = VNDetectHorizonRequest()
+        try handler.perform([request])
+        guard let obs = request.results?.first else {
+            return 0.0
+        }
+        let degrees = Double(obs.angle) * 180.0 / .pi
+        // Keep within straighten wheel range
+        return max(-45.0, min(45.0, -degrees))
+    }
+
     // MARK: - Foreground / Background Cutout Mask (iOS 17 Vision)
 
     static func generateForegroundMask(for ciImage: CIImage, context: CIContext) throws -> CIImage {

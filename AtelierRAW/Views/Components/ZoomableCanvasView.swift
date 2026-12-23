@@ -17,29 +17,36 @@ struct ZoomableCanvasView: View {
         viewModel.isDrawingActive ||
         viewModel.isRetouchBrushActive ||
         viewModel.activeTool == .crop ||
+        (viewModel.activeTool == .ai && viewModel.activeAITab == .gradients) ||
         viewModel.selectedOverlayID != nil
     }
 
     var body: some View {
         GeometryReader { outer in
             if let displayImage = viewModel.renderedPreviewImage {
-                let fitSize = aspectFitSize(for: displayImage.size, in: outer.size.insetBy(dx: 12, dy: 12))
+                let frameSettings = viewModel.editState.frameSettings
+                let showLiveFrame = frameSettings.isActive && !viewModel.isComparing && viewModel.activeTool != .crop
+                let baseImage: UIImage = {
+                    guard showLiveFrame, let doc = viewModel.asset?.document else { return displayImage }
+                    return RetouchEngine.applyFrame(to: displayImage, settings: frameSettings, document: doc)
+                }()
+                let fitSize = aspectFitSize(for: baseImage.size, in: outer.size.insetBy(dx: 12, dy: 12))
 
                 ZStack {
                     Color.clear
 
                     ZStack {
                         // Transparency checkerboard for AI cutout PNG/TIFF/WebP previews
-                        if viewModel.editState.backgroundMode == .transparent {
+                        if viewModel.editState.backgroundMode == .transparent && !showLiveFrame {
                             CheckerboardBackground()
                                 .frame(width: fitSize.width, height: fitSize.height)
                         }
 
                         // Primary image (Before/After split or full)
                         if viewModel.isSplitCompareMode, let orig = viewModel.originalPreviewImage {
-                            splitComparisonView(original: orig, edited: displayImage, size: fitSize)
+                            splitComparisonView(original: orig, edited: baseImage, size: fitSize)
                         } else {
-                            let imgToShow = (viewModel.isComparing ? (viewModel.originalPreviewImage ?? displayImage) : displayImage)
+                            let imgToShow = (viewModel.isComparing ? (viewModel.originalPreviewImage ?? displayImage) : baseImage)
                             Image(uiImage: imgToShow)
                                 .resizable()
                                 .scaledToFit()
@@ -103,6 +110,21 @@ struct ZoomableCanvasView: View {
                             )
                         }
 
+                        // Interactive Linear & Radial Gradient Mask handles
+                        if viewModel.activeTool == .ai && viewModel.activeAITab == .gradients {
+                            GradientMaskOverlayView(
+                                imageSize: fitSize,
+                                kind: viewModel.activeGradientKind,
+                                linearMask: $viewModel.editState.linearGradientMask,
+                                radialMask: $viewModel.editState.radialGradientMask,
+                                onEditingBegan: { viewModel.beginInteractiveChange() },
+                                onEditingEnded: {
+                                    viewModel.endInteractiveChange()
+                                    viewModel.scheduleRender(immediate: true)
+                                }
+                            )
+                        }
+
                         // Interactive Crop frame overlay
                         if viewModel.activeTool == .crop {
                             CropOverlayView(
@@ -120,8 +142,8 @@ struct ZoomableCanvasView: View {
                     .clipped()
                     .shadow(color: .black.opacity(0.55), radius: 18, y: 6)
 
-                    // Histogram overlay top-left
-                    if viewModel.showHistogram {
+                    // Histogram overlay top-left (hidden in fullscreen focus)
+                    if viewModel.showHistogram && !viewModel.isFullscreenFocus {
                         VStack {
                             HStack {
                                 HistogramView(data: viewModel.histogram)
@@ -132,37 +154,45 @@ struct ZoomableCanvasView: View {
                         .padding(12)
                     }
 
-                    // Active status badges top-right
-                    VStack {
-                        HStack {
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 5) {
-                                if viewModel.isComparing {
-                                    statusPill(text: "AVANT (ORIGINAL)", color: Theme.rawAmber)
-                                }
-                                if viewModel.showClippingOverlay {
-                                    statusPill(text: "ZEBRA R/B", color: Theme.danger)
-                                }
-                                if let doc = viewModel.asset?.document, doc.isRAW {
-                                    statusPill(text: "RAW \(doc.bitDepth)-BIT", color: Theme.rawAmber)
-                                } else if let doc = viewModel.asset?.document, doc.isTIFF {
-                                    statusPill(text: "TIFF \(doc.bitDepth)-BIT", color: Theme.accent)
-                                }
-                                if viewModel.activeLUT != nil {
-                                    statusPill(text: "LUT .CUBE", color: Theme.rawAmber)
-                                }
-                                if viewModel.editState.frameSettings.isActive {
-                                    statusPill(text: "CADRE", color: Theme.success)
-                                }
-                                if viewModel.editState.upscaleFactor != .none {
-                                    statusPill(text: "UPSCALE \(viewModel.editState.upscaleFactor.label)", color: Theme.aiPurple)
+                    // Active status badges top-right (hidden in fullscreen focus)
+                    if !viewModel.isFullscreenFocus {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 5) {
+                                    if viewModel.isComparing {
+                                        statusPill(text: "AVANT (ORIGINAL)", color: Theme.rawAmber)
+                                    }
+                                    if viewModel.editState.autoUHD.isEnabled {
+                                        statusPill(text: "AUTO ULTRA-HD", color: Theme.aiPurple)
+                                    }
+                                    if viewModel.showClippingOverlay {
+                                        statusPill(text: "ZEBRA R/B", color: Theme.danger)
+                                    }
+                                    if let doc = viewModel.asset?.document, doc.isRAW {
+                                        statusPill(text: "RAW \(doc.bitDepth)-BIT", color: Theme.rawAmber)
+                                    } else if let doc = viewModel.asset?.document, doc.isTIFF {
+                                        statusPill(text: "TIFF \(doc.bitDepth)-BIT", color: Theme.accent)
+                                    }
+                                    if viewModel.activeLUT != nil {
+                                        statusPill(text: "LUT .CUBE", color: Theme.rawAmber)
+                                    }
+                                    if viewModel.doubleExposureImage != nil {
+                                        statusPill(text: "2× EXPO", color: Theme.accent)
+                                    }
+                                    if viewModel.editState.frameSettings.isActive {
+                                        statusPill(text: "CADRE", color: Theme.success)
+                                    }
+                                    if viewModel.editState.upscaleFactor != .none {
+                                        statusPill(text: "UPSCALE \(viewModel.editState.upscaleFactor.label)", color: Theme.aiPurple)
+                                    }
                                 }
                             }
+                            Spacer()
                         }
-                        Spacer()
+                        .padding(12)
+                        .allowsHitTesting(false)
                     }
-                    .padding(12)
-                    .allowsHitTesting(false)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())

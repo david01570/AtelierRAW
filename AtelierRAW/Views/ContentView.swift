@@ -17,7 +17,9 @@ struct ContentView: View {
             Theme.background.ignoresSafeArea()
 
             if viewModel.hasImage {
-                if isPadLayout {
+                if viewModel.isFullscreenFocus {
+                    fullscreenWorkspace
+                } else if isPadLayout {
                     iPadWorkspace
                 } else {
                     iPhoneWorkspace
@@ -31,6 +33,14 @@ struct ContentView: View {
                     onReopenProject: { entry in viewModel.reopenProject(entry) },
                     onDeleteProject: { id in viewModel.deleteProject(id) }
                 )
+            }
+
+            // Hidden iPad / hardware keyboard shortcuts
+            if viewModel.hasImage {
+                keyboardShortcutHooks
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .allowsHitTesting(false)
             }
 
             // Processing HUD overlay
@@ -80,6 +90,7 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.isProcessing)
         .animation(.easeInOut(duration: 0.2), value: viewModel.toastMessage)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.isFullscreenFocus)
         .onChange(of: selectedPhotoItem) { _, newItem in
             viewModel.loadFromPhotosPicker(newItem)
             selectedPhotoItem = nil
@@ -111,6 +122,9 @@ struct ContentView: View {
         .sheet(isPresented: $viewModel.showExportSheet) {
             ExportSheet(viewModel: viewModel)
         }
+        .sheet(isPresented: $viewModel.showBatchExportSheet) {
+            BatchExportSheet(viewModel: viewModel)
+        }
         .sheet(isPresented: $viewModel.showMetadataSheet) {
             if let doc = viewModel.asset?.document {
                 MetadataSheet(
@@ -136,12 +150,58 @@ struct ContentView: View {
                 viewModel.saveCurrentAsCustomPreset()
             }
         } message: {
-            Text("Enregistre les réglages couleur, courbes, HSL, Color Grading et effets.")
+            Text("Enregistre les réglages couleur, courbes, HSL, Color Grading, halation et effets.")
         }
         .alert("AtelierRAW", isPresented: $viewModel.isShowingError) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.errorMessage ?? "Une erreur est survenue.")
+        }
+    }
+
+    // MARK: - Hardware Keyboard Shortcuts (iPad Pro)
+
+    private var keyboardShortcutHooks: some View {
+        ZStack {
+            Button("") { viewModel.undo() }
+                .keyboardShortcut("z", modifiers: .command)
+            Button("") { viewModel.redo() }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+            Button("") { viewModel.saveCurrentProject() }
+                .keyboardShortcut("s", modifiers: .command)
+            Button("") { viewModel.showExportSheet = true }
+                .keyboardShortcut("e", modifiers: .command)
+            Button("") { viewModel.isFullscreenFocus.toggle() }
+                .keyboardShortcut("f", modifiers: .command)
+            Button("") { viewModel.runAutoUltraHD() }
+                .keyboardShortcut("u", modifiers: .command)
+            Button("") { viewModel.isComparing.toggle() }
+                .keyboardShortcut(.space, modifiers: [])
+        }
+    }
+
+    // MARK: - Fullscreen Focus Preview Mode
+
+    private var fullscreenWorkspace: some View {
+        ZStack(alignment: .topTrailing) {
+            ZoomableCanvasView(viewModel: viewModel, selectedAspect: selectedAspect)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.black)
+                .onTapGesture {
+                    viewModel.isFullscreenFocus = false
+                }
+
+            Button {
+                viewModel.isFullscreenFocus = false
+            } label: {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(10)
+                    .background(Circle().fill(Color.black.opacity(0.68)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.7))
+            }
+            .padding(16)
         }
     }
 
@@ -201,7 +261,7 @@ struct ContentView: View {
                     .frame(maxHeight: .infinity)
                     .background(Theme.panel)
                 }
-                .frame(width: 356)
+                .frame(width: 364)
             }
         }
     }
@@ -209,71 +269,96 @@ struct ContentView: View {
     // MARK: - Shared Toolbar
 
     private var topToolbar: some View {
-        HStack(spacing: 6) {
-            // Import / Project menu
+        HStack(spacing: 4) {
+            // Import / Project / Workflow menu
             Menu {
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
                     Label("Depuis Photos", systemImage: "photo")
                 }
-                Button {
-                    viewModel.showDocumentPicker = true
-                } label: {
+                Button { viewModel.showDocumentPicker = true } label: {
                     Label("RAW / DNG / TIFF (Fichiers)", systemImage: "folder")
                 }
-                Button {
-                    viewModel.saveCurrentProject()
-                } label: {
-                    Label("Sauvegarder le projet", systemImage: "square.and.arrow.down.on.square")
-                }
-                Button {
-                    viewModel.showLUTPicker = true
-                } label: {
+                Button { viewModel.showLUTPicker = true } label: {
                     Label("Importer une LUT .cube", systemImage: "cube.transparent")
                 }
                 Divider()
-                Button {
-                    viewModel.loadSampleImage()
-                } label: {
+                Button { viewModel.copyCurrentLook() } label: {
+                    Label("Copier les réglages", systemImage: "doc.on.doc")
+                }
+                Button { viewModel.pasteCopiedLook() } label: {
+                    Label("Coller les réglages", systemImage: "doc.on.clipboard")
+                }
+                .disabled(viewModel.copiedLookState == nil)
+                Button { viewModel.showBatchExportSheet = true } label: {
+                    Label("Export par lot (multi-photos)", systemImage: "photo.stack")
+                }
+                Divider()
+                Button { viewModel.saveCurrentProject() } label: {
+                    Label("Sauvegarder le projet", systemImage: "square.and.arrow.down.on.square")
+                }
+                Toggle("Auto-sauvegarde", isOn: $viewModel.autoSaveEnabled)
+                Button { viewModel.showMetadataSheet = true } label: {
+                    Label("Infos EXIF / RAW", systemImage: "info.circle")
+                }
+                Button { viewModel.loadSampleImage() } label: {
                     Label("Image studio démo", systemImage: "sparkles")
                 }
                 Button {
+                    viewModel.autoSaveIfNeeded()
                     viewModel.asset = nil
                 } label: {
                     Label("Retour accueil / Projets", systemImage: "house")
                 }
                 Divider()
-                Button(role: .destructive) {
-                    viewModel.resetAll()
-                } label: {
+                Button(role: .destructive) { viewModel.resetAll() } label: {
                     Label("Tout réinitialiser", systemImage: "arrow.counterclockwise")
                 }
             } label: {
-                Image(systemName: "plus.square")
-                    .font(.system(size: 16, weight: .medium))
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundColor(Theme.textPrimary)
-                    .frame(width: 30, height: 32)
+                    .frame(width: 28, height: 32)
             }
 
             // Undo / Redo
             Button { viewModel.undo() } label: {
                 Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(viewModel.canUndo ? Theme.textPrimary : Theme.textMuted)
-                    .frame(width: 28, height: 32)
+                    .frame(width: 26, height: 32)
             }
             .disabled(!viewModel.canUndo)
 
             Button { viewModel.redo() } label: {
                 Image(systemName: "arrow.uturn.forward")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(viewModel.canRedo ? Theme.textPrimary : Theme.textMuted)
-                    .frame(width: 28, height: 32)
+                    .frame(width: 26, height: 32)
             }
             .disabled(!viewModel.canRedo)
 
             Spacer()
 
-            // Zebra clipping warnings toggle
+            // Quick Auto Ultra-HD button
+            Button {
+                viewModel.runAutoUltraHD()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "wand.and.sparkles")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("UHD")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                }
+                .foregroundColor(viewModel.editState.autoUHD.isEnabled ? .white : Theme.aiPurple)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(viewModel.editState.autoUHD.isEnabled ? Theme.aiPurple : Theme.aiPurple.opacity(0.16))
+                )
+            }
+
+            // Zebra clipping toggle
             Button {
                 withAnimation(.easeInOut(duration: 0.16)) {
                     viewModel.showClippingOverlay.toggle()
@@ -281,9 +366,9 @@ struct ContentView: View {
                 viewModel.scheduleRender(immediate: true)
             } label: {
                 Image(systemName: "sun.max.trianglebadge.exclamationmark")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(viewModel.showClippingOverlay ? Theme.danger : Theme.textSecondary)
-                    .frame(width: 28, height: 32)
+                    .frame(width: 26, height: 32)
             }
 
             // Histogram toggle
@@ -293,9 +378,9 @@ struct ContentView: View {
                 }
             } label: {
                 Image(systemName: "chart.bar.xaxis")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(viewModel.showHistogram ? Theme.accent : Theme.textSecondary)
-                    .frame(width: 28, height: 32)
+                    .frame(width: 26, height: 32)
             }
 
             // Split Before / After toggle
@@ -305,16 +390,16 @@ struct ContentView: View {
                 }
             } label: {
                 Image(systemName: "square.split.2x1")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(viewModel.isSplitCompareMode ? Theme.rawAmber : Theme.textSecondary)
-                    .frame(width: 28, height: 32)
+                    .frame(width: 26, height: 32)
             }
 
             // Hold to peek original (Before)
             Image(systemName: viewModel.isComparing ? "eye.fill" : "eye")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(viewModel.isComparing ? Theme.rawAmber : Theme.textSecondary)
-                .frame(width: 28, height: 32)
+                .frame(width: 26, height: 32)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -322,14 +407,14 @@ struct ContentView: View {
                         .onEnded { _ in viewModel.isComparing = false }
                 )
 
-            // EXIF / RAW Info
+            // Fullscreen Focus mode toggle
             Button {
-                viewModel.showMetadataSheet = true
+                viewModel.isFullscreenFocus = true
             } label: {
-                Image(systemName: "info.circle")
-                    .font(.system(size: 14, weight: .medium))
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.textSecondary)
-                    .frame(width: 26, height: 32)
+                    .frame(width: 24, height: 32)
             }
 
             // Export button
@@ -343,12 +428,12 @@ struct ContentView: View {
                         .font(.system(size: 11, weight: .bold))
                 }
                 .foregroundColor(.white)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 9)
                 .padding(.vertical, 6)
                 .background(Capsule().fill(Theme.accent))
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 7)
         .padding(.vertical, 7)
     }
 
@@ -388,6 +473,8 @@ struct ContentView: View {
                     }
                     if wasCrop != isCrop {
                         viewModel.scheduleRender(immediate: true)
+                    } else {
+                        viewModel.scheduleRender()
                     }
                 } label: {
                     VStack(spacing: 3) {

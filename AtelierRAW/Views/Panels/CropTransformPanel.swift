@@ -30,20 +30,20 @@ struct CropTransformPanel: View {
     @Binding var selectedAspect: CropAspectPreset
 
     var body: some View {
-        VStack(spacing: 12) {
-            // Quick rotate / flip / reset buttons
-            HStack(spacing: 8) {
+        VStack(spacing: 10) {
+            // Quick rotate / flip / Horizon AI / reset buttons
+            HStack(spacing: 6) {
                 actionButton(icon: "rotate.left", label: "-90°") {
                     viewModel.mutateState { $0.quarterTurns = ($0.quarterTurns + 3) % 4 }
                 }
                 actionButton(icon: "rotate.right", label: "+90°") {
                     viewModel.mutateState { $0.quarterTurns = ($0.quarterTurns + 1) % 4 }
                 }
+                actionButton(icon: "level", label: "Horizon IA") {
+                    viewModel.autoStraightenHorizon()
+                }
                 actionButton(icon: "arrow.left.and.right.righttriangle.left.righttriangle.right", label: "Miroir H", active: viewModel.editState.flipHorizontal) {
                     viewModel.mutateState { $0.flipHorizontal.toggle() }
-                }
-                actionButton(icon: "arrow.up.and.down.righttriangle.up.righttriangle.down", label: "Miroir V", active: viewModel.editState.flipVertical) {
-                    viewModel.mutateState { $0.flipVertical.toggle() }
                 }
                 actionButton(icon: "arrow.counterclockwise", label: "Réinit.") {
                     selectedAspect = .free
@@ -51,23 +51,6 @@ struct CropTransformPanel: View {
                 }
             }
             .padding(.horizontal, 14)
-
-            // Straighten wheel slider
-            ProSlider(
-                title: "Redresser horizon",
-                value: $viewModel.editState.straightenDegrees,
-                range: -45...45,
-                defaultValue: 0,
-                unit: "°",
-                precision: 1,
-                scaleDisplay: 1,
-                onEditingBegan: { viewModel.beginInteractiveChange() },
-                onEditingEnded: { viewModel.endInteractiveChange() }
-            )
-            .padding(.horizontal, 16)
-            .onChange(of: viewModel.editState.straightenDegrees) { _, _ in
-                viewModel.scheduleRender()
-            }
 
             // Aspect ratio presets
             ScrollView(.horizontal, showsIndicators: false) {
@@ -79,38 +62,127 @@ struct CropTransformPanel: View {
                             applyAspectPreset(preset)
                         } label: {
                             Text(preset.rawValue)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
                                 .foregroundColor(isSelected ? .white : Theme.textSecondary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(isSelected ? Theme.accent : Theme.surface)
-                                )
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(isSelected ? Theme.accent : Theme.surface))
                         }
                     }
                 }
                 .padding(.horizontal, 14)
             }
+
+            // Scrollable geometry / optics / tilt-shift sliders
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 8) {
+                    ProSlider(
+                        title: "Redresser horizon",
+                        value: $viewModel.editState.straightenDegrees,
+                        range: -45...45,
+                        defaultValue: 0,
+                        unit: "°",
+                        precision: 1,
+                        scaleDisplay: 1,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+
+                    ProSlider(
+                        title: "Perspective verticale (Keystone)",
+                        value: $viewModel.editState.optics.perspectiveVertical,
+                        range: -1...1,
+                        accent: Theme.rawAmber,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+
+                    ProSlider(
+                        title: "Perspective horizontale",
+                        value: $viewModel.editState.optics.perspectiveHorizontal,
+                        range: -1...1,
+                        accent: Theme.rawAmber,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+
+                    ProSlider(
+                        title: "Correction distorsion optique",
+                        value: $viewModel.editState.optics.lensDistortion,
+                        range: -1...1,
+                        accent: Theme.accent,
+                        onEditingBegan: { viewModel.beginInteractiveChange() },
+                        onEditingEnded: { viewModel.endInteractiveChange() }
+                    )
+
+                    Toggle(isOn: Binding(
+                        get: { viewModel.editState.optics.tiltShiftEnabled },
+                        set: { val in viewModel.mutateState { $0.optics.tiltShiftEnabled = val } }
+                    )) {
+                        Label("Tilt-Shift (flou maquette)", systemImage: "camera.metering.center.weighted")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Theme.textPrimary)
+                    }
+                    .tint(Theme.aiPurple)
+
+                    if viewModel.editState.optics.tiltShiftEnabled {
+                        ProSlider(
+                            title: "Position de netteté",
+                            value: $viewModel.editState.optics.tiltShiftCenterY,
+                            range: 0.1...0.9,
+                            defaultValue: 0.5,
+                            unit: "%",
+                            accent: Theme.aiPurple,
+                            scaleDisplay: 100,
+                            onEditingBegan: { viewModel.beginInteractiveChange() },
+                            onEditingEnded: { viewModel.endInteractiveChange() }
+                        )
+                        ProSlider(
+                            title: "Largeur zone nette",
+                            value: $viewModel.editState.optics.tiltShiftBandWidth,
+                            range: 0.05...0.45,
+                            defaultValue: 0.16,
+                            unit: "%",
+                            accent: Theme.aiPurple,
+                            scaleDisplay: 100,
+                            onEditingBegan: { viewModel.beginInteractiveChange() },
+                            onEditingEnded: { viewModel.endInteractiveChange() }
+                        )
+                        ProSlider(
+                            title: "Intensité du flou",
+                            value: $viewModel.editState.optics.tiltShiftBlurRadius,
+                            range: 2...36,
+                            defaultValue: 14,
+                            unit: "px",
+                            accent: Theme.aiPurple,
+                            scaleDisplay: 1,
+                            onEditingBegan: { viewModel.beginInteractiveChange() },
+                            onEditingEnded: { viewModel.endInteractiveChange() }
+                        )
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            }
+            .frame(maxHeight: 132)
         }
-        .padding(.bottom, 6)
+        .onChange(of: viewModel.editState.straightenDegrees) { _, _ in viewModel.scheduleRender() }
+        .onChange(of: viewModel.editState.optics) { _, _ in viewModel.scheduleRender() }
     }
 
     private func actionButton(icon: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                 Text(label)
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 9, weight: .medium))
+                    .lineLimit(1)
             }
             .foregroundColor(active ? .white : Theme.textPrimary)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 9)
-                    .fill(active ? Theme.accent : Theme.surface)
-            )
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 9).fill(active ? Theme.accent : Theme.surface))
         }
     }
 

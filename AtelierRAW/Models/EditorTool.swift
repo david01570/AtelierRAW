@@ -94,6 +94,7 @@ enum LayerSubTool: String, CaseIterable, Identifiable {
     case draw
     case text
     case stickers
+    case doubleExp
     case frame
 
     var id: String { rawValue }
@@ -103,6 +104,7 @@ enum LayerSubTool: String, CaseIterable, Identifiable {
         case .draw: return "Dessin"
         case .text: return "Texte"
         case .stickers: return "Formes"
+        case .doubleExp: return "2e Photo"
         case .frame: return "Cadre"
         }
     }
@@ -112,6 +114,7 @@ enum LayerSubTool: String, CaseIterable, Identifiable {
         case .draw: return "pencil.tip.crop.circle"
         case .text: return "textformat"
         case .stickers: return "star.circle"
+        case .doubleExp: return "square.on.square.dashed"
         case .frame: return "rectangle.inset.filled"
         }
     }
@@ -120,6 +123,7 @@ enum LayerSubTool: String, CaseIterable, Identifiable {
 enum AIToolTab: String, CaseIterable, Identifiable {
     case enhance
     case localMask
+    case gradients
     case background
     case retouch
     case upscale
@@ -128,8 +132,9 @@ enum AIToolTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .enhance: return "Auto"
+        case .enhance: return "Ultra-HD"
         case .localMask: return "Masque"
+        case .gradients: return "Dégradés"
         case .background: return "Fond"
         case .retouch: return "Retouche"
         case .upscale: return "4×"
@@ -138,8 +143,9 @@ enum AIToolTab: String, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .enhance: return "wand.and.stars"
+        case .enhance: return "wand.and.sparkles"
         case .localMask: return "person.crop.circle.badge.checkmark"
+        case .gradients: return "circle.lefthalf.striped.horizontal"
         case .background: return "person.crop.rectangle.stack"
         case .retouch: return "eraser.line.dashed"
         case .upscale: return "arrow.up.left.and.arrow.down.right.circle"
